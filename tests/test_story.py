@@ -16,10 +16,12 @@ from backend.main import create_app
 from backend.story_grading import RUBRIC
 
 ROUTES = {
-    'official': 'ask_wang keep_original leave_blank read_notice use_notice apply_official',
-    'correction': 'ask_wang keep_original ask_terms hold_card use_footer correct_post',
-    'pause': 'meet_chen ask_terms hold_card use_list stop_list',
-    'papertrail': 'meet_chen send_card same_title stop_list',
+    'official': 'ask_wang keep_original leave_blank read_notice use_notice apply_official check_fee file_notice keep_plan',
+    'correction': 'ask_wang keep_original ask_terms hold_card use_footer correct_post save_demand warn_first brief_class',
+    'pause': 'meet_chen ask_terms hold_card use_list stop_list check_fee file_notice keep_plan',
+    'papertrail': 'meet_chen send_card same_title stop_list check_fee file_notice keep_plan',
+    'loss_reported': 'meet_chen send_card same_title allow_forward pay_fee save_payment report_payment',
+    'loss_open': 'meet_chen send_card same_title allow_forward pay_fee pay_again hold_receipt',
 }
 LATE_CHECK = 'meet_chen send_card same_title check_desk apply_official'
 
@@ -39,7 +41,8 @@ class ProbeModel:
         if not self.release.is_set():
             assert await asyncio.to_thread(self.release.wait, 15)
         last = payload['trajectory'][-1]
-        report = {'dimensions': [dict(key=r['key'], score=r['max']-int(last['after']['submitted']),
+        sent_card = any(step['picked']['id'] == 'send_card' for step in payload['trajectory'])
+        report = {'dimensions': [dict(key=r['key'], score=r['max']-int(sent_card),
                                       citations=[last['id']], reason='测试报告，引用本场的实际选择。') for r in RUBRIC],
                   'suggestion': '分别核对岗位与委托关系。'}
         if self.alter:
@@ -92,8 +95,9 @@ def lab(tmp_path, monkeypatch):
         yield c, model
 
 
-def test_every_reachable_screen_has_two_or_three_choices_and_terminates():
-    config = story.case(story.CURRENT)
+@pytest.mark.parametrize('version', ['campus-forward.v1', 'campus-forward.v2'])
+def test_every_reachable_screen_has_two_or_three_choices_and_terminates(version):
+    config = story.case(version)
     visited, counts, choices = set(), Counter(), set()
     def visit(s, state, path):
         if s['kind'] == 'ending':
@@ -101,6 +105,13 @@ def test_every_reachable_screen_has_two_or_three_choices_and_terminates():
             counts[s['id']] += 1
             assert s['id'] != 'pause' or not state['submitted']
             assert s['id'] != 'papertrail' or (state['submitted'] and state['stopped'] != state['forwarded'])
+            if version=='campus-forward.v2':
+                assert 'weigh' in path and 'fee_notice' in path and len(path)>=7
+                assert state['paid'] == (s['id'] in ('loss_open','loss_reported'))
+                assert not state['paid_again'] or state['paid']
+                if state['paid']:
+                    assert 'refund' in path and 'recovery' in path
+                    assert state['reported'] == (s['id']=='loss_reported')
             return
         assert s['id'] not in path
         visited.add(s['id'])
@@ -111,8 +122,9 @@ def test_every_reachable_screen_has_two_or_three_choices_and_terminates():
             after, target = story.transition(config,s['id'],state,o)
             visit(target,after,path+[s['id']])
     visit(story.screen(config,config['start'],config['initial_state']),config['initial_state'],[])
-    assert visited == config['nodes'].keys() and 8 <= len(visited) <= 10
-    assert set(counts) == config['endings'].keys() and len(counts) == 4
+    assert visited == config['nodes'].keys()
+    assert set(counts) == config['endings'].keys()
+    assert len(counts) == (4 if version=='campus-forward.v1' else 6)
     assert choices == {(k,o['id']) for k,n in config['nodes'].items() for o in n['options']}
 
 
@@ -125,10 +137,12 @@ def test_persist_outcome_then_grade_and_reopen_without_model(lab, ending):
     assert arc['screen']['id'] == ending and arc['closed'] and arc['score_status'] == 'pending' and not model.calls
     graded = g.score()
     assert graded['score_status'] == 'ready' and graded['report']['total'] == sum(d['score'] for d in graded['report']['dimensions'])
-    assert model.calls[0]['trajectory'] == arc['history'] and model.calls[0]['outcome'] == arc['screen']
-    for step in model.calls[0]['trajectory']:
-        assert all('id' not in line for line in step['seen']['lines'])
-        assert all(set(o) == {'id','label'} for o in step['seen']['options'])
+    sent = model.calls[0]
+    assert sent['outcome'] == dict(id=ending, title=arc['screen']['title'])
+    for step, saved in zip(sent['trajectory'], arc['history'], strict=True):
+        assert (step['id'], step['seq'], step['picked']) == (saved['id'], saved['seq'], saved['picked'])
+        assert 'options' not in step['seen']
+        assert step['seen']['lines'] == [dict(role=line['role'], text=line['text']) for line in saved['seen']['lines']]
     model.configured = False
     with TestClient(create_app(model=model)) as fresh:
         reopened = Game(fresh,g.session)
@@ -147,7 +161,8 @@ def test_early_choices_change_dialogue_choices_and_residual_copy(lab):
     assert a['screen']['id'] == b['screen']['id'] == 'weigh'
     assert a['screen']['kind'] == 'judgment' and a['screen']['options'] != b['screen']['options']
     assert late.post(late.body('use_footer')).status_code == 422
-    early.walk('use_notice apply_official'); late.walk('same_title check_desk apply_official')
+    early.walk('use_notice apply_official check_fee file_notice keep_plan')
+    late.walk('same_title check_desk apply_official check_fee file_notice keep_plan')
     a, b = early.score(), late.score()
     assert a['screen']['id'] == b['screen']['id'] == 'official'
     assert '没有收到' in a['screen']['lines'][-1]['text'] and '仍在初筛表' in b['screen']['lines'][-1]['text']
@@ -202,6 +217,9 @@ def test_invalid_assessment_never_replaces_the_ending_and_retries(lab,bad):
     assert failed==g.get() and failed['score_status']=='failed' and not failed['report']
     assert failed['screen']==ending['screen'] and failed['history']==ending['history']
     model.alter=None
+    assert g.score()==failed and len(model.calls)==1
+    with c.app.state.factory.begin() as db:
+        db.get(Training,g.session['id']).lock_until=1
     assert g.score()['score_status']=='ready' and len(model.calls)==2
 
 
@@ -223,12 +241,17 @@ def test_concurrent_grading_and_recovery_from_expired_lease(lab):
     assert len(model.calls)==1
 
 
-def test_in_progress_version_is_pinned_across_restart_and_new_default(lab,monkeypatch):
-    c,model=lab; g=Game(c); before=g.walk('ask_wang')
-    monkeypatch.setattr(story,'CURRENT','unreleased-version')
+def test_in_progress_version_is_pinned_across_restart_and_new_default(lab):
+    c,model=lab
+    g=Game(c,training.create(c.app.state.factory,case_version='campus-forward.v1'))
+    before=g.walk('ask_wang')
     with TestClient(create_app(model=model)) as fresh:
         resumed=Game(fresh,g.session)
         assert resumed.get()==before and resumed.walk('keep_original')['state']['original']
+        ending=resumed.walk('send_card use_list stop_list')
+        assert ending['closed'] and ending['version']=='campus-forward.v1'
+        assert resumed.score()['report']['rubric']=='choice-evidence.v1'
+        assert Game(fresh).get()['version']=='campus-forward.v2'
 
 
 def test_new_run_without_model_finishes_and_can_score_after_restart(lab):

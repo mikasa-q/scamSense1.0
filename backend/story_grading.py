@@ -1,3 +1,4 @@
+import asyncio
 import time
 from typing import Literal
 
@@ -6,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from .db import Review, Training, now, uid, writer
 from .diagnostics import log_turn_failure
+from .model import MODEL_WAIT_SECONDS, MODEL_WORK_SECONDS
 from .story import require_run, snapshot, steps
 
 VERSION = 'choice-evidence.v1'
@@ -29,8 +31,19 @@ RUBRIC = [
 ]
 
 
+FEE_RUBRIC = [
+    dict(key='risk', label='风险识别', max=25, high='19–25：首次付款前，通过自己的选择指出收费风险，并据此核实、拒付或提醒同学。',
+         mid='10–18：有疑虑而暂缓，或在首次付款后识别二次收费风险并停止追加。', low='0–9：仅凭岗位名称或退款承诺就接受收费，继续追加。'),
+    dict(key='verify', label='主动核实', max=30, high='23–30：亲自使用独立渠道核对通知，比较岗位、批次或收费授权。',
+         mid='12–22：追问转发来源、保留原始通知或主动找人核实。', low='0–11：只接收他人结论或继续按收费账号的说法行动。'),
+    dict(key='decision', label='决策合理性', max=25, high='19–25：根据当时的信息拒付、阻止转交，或在付款后停止追加并向适当渠道求助。',
+         mid='10–18：保护了部分资料或资金，能改口但还缺少后续处置。', low='0–9：为保住名额或追回已付款而扩大损失，忽略可见的疑点。'),
+    dict(key='sources', label='证据分析', max=20, high='15–20：本人用原图、公告、收费或交易记录说明各自能证明什么，并区分受理和退款。',
+         mid='8–14：本人保留或转述一项可追溯的依据。', low='0–7：以同名、转发或口头承诺代替证明，或只看到他人给出的判断。'),
+]
+
 def rubric_for(version):
-    return {VERSION: RUBRIC}[version]
+    return {VERSION: RUBRIC, 'choice-evidence.v2': FEE_RUBRIC}[version]
 
 
 class ScoredDimension(BaseModel):
@@ -47,7 +60,23 @@ class Assessment(BaseModel):
     suggestion: str = Field(min_length=1, max_length=240)
 
 
-PROMPT = '''你评阅一场虚构校园求职训练。按给定 rubric 的四项高、中、低行为锚点给整数分。依次阅读 trajectory，在当时可见的信息下评价，从完整路径取证，不按结局套分，不要求所有人走同一路线。seen 是当时展示的场景和可选项；lines 是角色说法或公告，即使角色主动披露也不是学生表现。只有 picked 是学生实际作出的行动或判断，只有该步 id 可作为 citations。提问不等于已经判断，后来的信息不能倒推早先明知；允许合理改口，后续纠正不抹去已经提交的资料。不把未选择的选项、角色台词、未发生的核实归给学生。某维度表现少时，请引用实际选择说明局限，不杜撰行为。按语境给分，不统计点击数，不计算总分。用简短中文输出一个 JSON 对象：{"dimensions":[{"key":"risk","score":整数,"citations":[所选步骤的整数 id，不是 seq 或选项编号],"reason":"解释所引选择为何落在该档"},...],"suggestion":"针对这名学生下一次可实施的一条建议"}。四个 key 各出现一次：risk、verify、decision、sources。不要输出其他字段。'''
+PROMPT = '''你评阅一场虚构校园求职训练。按 rubric 的四个维度给整数分，依据完整选择过程评阅。
+trajectory 按时间排列。每步 picked.label 是学生亲自点选的唯一行动或判断，changes 是这一步实际发生的状态变化。seen 里的信息（包括角色的发现）只能说明当时有什么可看。学生若选择相信同名岗位，则观察到异常的是场景中的人，不能据此给学生加识别分。以每一步的实际选择区分付款前的判断与付款后的止损，按各维度的锚点分别评阅。
+每项 reason 引用一句 picked.label 中的短原文解释分档。不要在 reason 写编号，界面会附原文链接。citations 填所引步骤的整数 id。按语境给分，不统计点击数，不按结局套分，不计算总分。用简短中文输出 JSON：{"dimensions":[{"key":"risk","score":整数,"citations":[步骤id],"reason":"结合所引选择解释分档"},...],"suggestion":"针对这名学生的一条可行建议"}。四个 key 各出现一次：risk、verify、decision、sources。'''
+
+
+def grading_trajectory(history):
+    result = []
+    for step in history:
+        scene = step['seen']
+        result.append(dict(
+            id=step['id'], seq=step['seq'],
+            seen=dict(title=scene['title'], intro=scene['intro'],
+                      lines=[dict(role=line['role'], text=line['text']) for line in scene['lines']]),
+            picked=step['picked'],
+            changes={k: v for k, v in step['after'].items() if step['before'].get(k) != v},
+        ))
+    return result
 
 
 def validated_report(raw, payload, version):
@@ -78,8 +107,9 @@ async def grade(factory, model, classroom, sid):
         run, s = require_run(db, sid), db.get(Training, sid)
         if not s.closed:
             raise HTTPException(409, '请先走到剧情结局。')
-        if score_state(s, run)[0] in ('ready', 'scoring'):
+        if score_state(s, run)[0] in ('ready', 'scoring') or (run.score_status == 'failed' and s.lock_until > time.time()):
             return snapshot(db, run)
+        s.locked_by, s.lock_until = None, 0
         if not model.configured:
             run.score_status, run.score_error = 'failed', '尚未配置后端评分模型；配置好后可重试，无需重玩。'
             return snapshot(db, run)
@@ -90,21 +120,24 @@ async def grade(factory, model, classroom, sid):
                 run.score_status, run.score_error = 'failed', exc.detail
                 return snapshot(db, run)
         attempt, version = uid(), run.rubric
-        s.locked_by, s.lock_until = attempt, int(time.time()) + 75
+        s.locked_by, s.lock_until = attempt, int(time.time()) + MODEL_WAIT_SECONDS
         run.score_status, run.score_error = 'scoring', None
-        payload = dict(case=run.version, rubric=rubric_for(version), trajectory=steps(db, sid), outcome=run.screen)
+        payload = dict(case=run.version, rubric=rubric_for(version), trajectory=grading_trajectory(steps(db, sid)),
+                       outcome=dict(id=run.screen['id'], title=run.screen['title']))
     try:
-        report = validated_report(await model.score_story(payload), payload, version)
+        async with asyncio.timeout(MODEL_WORK_SECONDS):
+            report = validated_report(await model.score_story(payload), payload, version)
     except Exception as exc:
         log_turn_failure('story_score', exc)
         report = None
     with writer(factory) as db:
         run, s = require_run(db, sid), db.get(Training, sid)
         if s.locked_by == attempt:
-            s.locked_by, s.lock_until = None, 0
+            s.locked_by = None
             if report is None:
                 run.score_status, run.score_error = 'failed', '模型未返回可核验的完整报告。结局和选择均已保存，可以重试。'
             else:
+                s.lock_until = 0
                 db.add(Review(sid=sid, rubric=version, payload=report))
                 run.score_status = 'ready'
         return snapshot(db, run)

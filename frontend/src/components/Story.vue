@@ -2,12 +2,21 @@
 import {computed,nextTick,ref,watch} from 'vue'
 import {ArrowRight, BookOpenText, ChevronRight, ClipboardList, CornerDownLeft, FileText, FolderClock, MapPin, RefreshCw} from 'lucide-vue-next'
 import {chooseOption,getSession,scoreStory} from '../api'
+import {MODEL_WAIT_MS,ModelResultPending,useModelRecovery,useModelWait} from '../modelWait'
 import {keys,roles,speakerNames,stateLabels,type RecordItem,type StorySession,type StoryStep} from '../data'
 import Portrait from './Portrait.vue'
 
 const props=defineProps<{session:StorySession; record:RecordItem}>()
 const emit=defineEmits<{saved:[s:StorySession]}>()
 const choosing=ref(false), grading=ref(false), error=ref(''), titleEl=ref<HTMLElement>()
+const {waiting,expired,deadline,waitUntil}=useModelWait()
+const waitKey=`scamsense.score-wait.${props.record.id}`
+function rememberWait(until:number){
+  waitUntil(until)
+  try{if(until)sessionStorage.setItem(waitKey,String(until));else sessionStorage.removeItem(waitKey)}catch{ /* In-memory timer remains available. */ }
+}
+try{const stored=Number(sessionStorage.getItem(waitKey));if(stored>0)waitUntil(stored)}catch{ /* No tab storage. */ }
+let gradeAttempt=0
 let pending: {revision:number; option:string; id:string}|undefined
 const changes=(s:StoryStep)=>(Object.keys(s.after) as (keyof typeof stateLabels)[]).filter(k=>s.before[k]!==s.after[k]).map(k=>stateLabels[k])
 const material=computed(()=>props.session.state.submitted?'已提交模拟项目 A':'未提交模拟项目')
@@ -29,23 +38,39 @@ async function choose(option:string){
   }finally{choosing.value=false}
 }
 async function grade(){
-  if(grading.value||props.session.report)return
+  if(waiting.value||props.session.report)return
+  const attempt=++gradeAttempt
+  rememberWait(Date.now()+MODEL_WAIT_MS)
   grading.value=true;error.value=''
-  try{emit('saved',await scoreStory(props.record))}
-  catch(e){error.value=(e as Error).message;try{await refresh()}catch{ /* The saved ending remains visible. */ }}
-  finally{grading.value=false}
+  try{
+    const previousRetry=props.session.score_retry_at
+    const s=await scoreStory(props.record)
+    if(attempt!==gradeAttempt)return
+    if (s.report || (s.score_status === 'failed' && !s.score_retry_at)) rememberWait(0)
+    else if (s.score_retry_at && s.score_retry_at === previousRetry) rememberWait(s.score_retry_at * 1000)
+    emit('saved',s)
+  }
+  catch(e){
+    if(attempt!==gradeAttempt)return
+    if(!(e instanceof ModelResultPending)){rememberWait(0);error.value=(e as Error).message}
+    try {
+      const s = await getSession(props.record)
+      if (attempt === gradeAttempt && s.mode === 'story') emit('saved', s)
+    } catch { /* Polling can recover an already saved report. */ }
+  }finally{if(attempt===gradeAttempt)grading.value=false}
 }
-watch(()=>props.session.score_status,(status,_,cleanup)=>{
-  if(status!=='pending')return
+watch([() => props.session.score_status, () => props.session.score_retry_at], ([status,retryAt],_,cleanup)=>{
+  if(status==='ready'||(status==='failed'&&!retryAt)){rememberWait(0);return}
+  if(retryAt && !deadline.value)rememberWait(retryAt*1000)
+  if(status!=='pending'||deadline.value)return
   // Background tabs can suspend animation frames even after the ending is mounted.
   const timer=window.setTimeout(grade,0);cleanup(()=>window.clearTimeout(timer))
 },{immediate:true,flush:'post'})
-watch(()=>[props.session.score_status,grading.value] as const,([status,busy],_,cleanup)=>{
-  if(status!=='scoring'||busy)return
-  let active=true,timer=0
-  async function read(){try{await refresh()}catch(e){error.value=(e as Error).message}if(active)timer=window.setTimeout(read,1800)}
-  timer=window.setTimeout(read,1000);cleanup(()=>{active=false;clearTimeout(timer)})
-},{immediate:true})
+useModelRecovery(
+  () => !grading.value && (props.session.score_status === 'scoring' || (waiting.value && props.session.score_status === 'pending')),
+  () => getSession(props.record),
+  s => { if (s.mode === 'story') emit('saved', s) },
+)
 watch(()=>props.session.revision,async()=>{await nextTick();titleEl.value?.focus({preventScroll:true});window.scrollTo(0,0)})
 function showStep(id:number){const el=document.getElementById(`step-${id}`) as HTMLDetailsElement|null;if(el){el.open=true;el.scrollIntoView({block:'center'});el.querySelector('summary')?.focus({preventScroll:true})}}
 </script>
@@ -72,13 +97,14 @@ function showStep(id:number){const el=document.getElementById(`step-${id}`) as H
           <button v-for="c in d.citations" :key="c.id" class="citation" @click="showStep(c.id)"><CornerDownLeft :size="14" aria-hidden="true"/>第 {{c.seq}} 步 · {{c.label}}</button>
         </article><div class="suggestion"><b>下次可以这样做</b><p>{{session.report.suggestion}}</p></div>
       </template>
-      <template v-else><h2>{{grading||session.score_status==='scoring'?'正在按选择轨迹评分':session.score_status==='failed'?'评分未完成':'结局已保存'}}</h2><p>{{session.score_error||'模型只评你点过的行动和判断。你现在就可以回看结局和下方的选择轨迹。'}}</p>
-        <button v-if="!grading && session.score_status!=='scoring'" class="btn primary small" @click="grade"><RefreshCw :size="14" aria-hidden="true"/>{{session.score_status==='failed'?'重试评分':'生成评分'}}</button>
+      <template v-else><h2><span v-if="waiting" class="model-spinner" aria-hidden="true"></span> {{waiting?(session.score_status==='failed'?'正在确认评分结果':'正在按选择轨迹评分'):expired||session.score_status==='failed'?'评分未完成':'结局已保存'}}</h2>
+        <p>{{waiting?'正在等待评分结果，你可以先回看结局和选择轨迹。':expired?'等了两分钟，还没有收到完整报告。你的结局和选择都已保存。':session.score_error||'模型会根据你点过的行动和判断生成报告。'}}</p>
+        <button v-if="!waiting && (expired || session.score_status==='failed')" class="btn primary small" @click="grade"><RefreshCw :size="14" aria-hidden="true"/>重试评分</button>
       </template>
     </section>
   </div>
   <aside class="fieldbook panel" aria-labelledby="book-title"><div class="book-head"><div class="eyebrow"><ClipboardList :size="14" aria-hidden="true"/> FIELD BOOK</div><h2 id="book-title">本局手记</h2></div>
-    <div class="book-body"><div class="material"><small>顾问意向卡</small><b>{{material}}</b><p v-if="session.state.forwarded">已进入推荐名单</p><p v-else-if="session.state.stopped">已停止后续推荐</p><p v-if="session.state.original">已保留带春季页脚的原图</p></div>
+    <div class="book-body"><div v-if="session.state.paid" class="material"><small>模拟账本</small><b>已支付 {{session.state.paid_again?496:198}} 元</b><p>{{session.state.reported?'已登记处理，退款待确认。':'尚无退款入账。'}}</p></div><div class="material"><small>顾问意向卡</small><b>{{material}}</b><p v-if="session.state.forwarded">已进入推荐名单</p><p v-else-if="session.state.stopped">已停止后续推荐</p><p v-if="session.state.original">已保留带春季页脚的原图</p></div>
       <h3>角色透露的线索</h3><p class="hint">记在说话人名下，不算作你的判断。</p><div v-for="g in notebook" :key="g.role" class="clue-group"><b>{{roles[g.role].name}}</b><ul><li v-for="note in g.notes" :key="note">{{note}}</li></ul></div><p v-if="!notebook.length" class="hint">还没有角色透露线索。</p>
     </div>
   </aside></div>

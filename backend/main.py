@@ -157,11 +157,11 @@ def create_app(url=None, model=None):
             async def work():
                 try:
                     ok = await training.run_turn(factory, model, sid, reservation, data.role, data.text, lambda status:queue.put_nowait(('progress',{'text':status})))
-                    queue.put_nowait(('done', {'cached':False}) if ok else ('error', {'detail':'本轮对话未能通过复核，没有写入对话。可原样重试。'}))
+                    queue.put_nowait(('done', {'cached':False}) if ok else ('error', {'wait_for_result':True, 'detail':'本轮对话未能通过复核，没有写入对话。可原样重试。'}))
                 except (httpx.HTTPError, ModelUnavailable, TimeoutError):
-                    queue.put_nowait(('error', {'detail':'本轮模型服务调用未完成，没有写入对话。可原样重试。'}))
+                    queue.put_nowait(('error', {'wait_for_result':True, 'detail':'本轮模型服务调用未完成，没有写入对话。可原样重试。'}))
                 except ModelJSONError:
-                    queue.put_nowait(('error', {'detail':'模型返回的内容未能读取，没有写入对话。可原样重试。'}))
+                    queue.put_nowait(('error', {'wait_for_result':True, 'detail':'模型返回的内容未能读取，没有写入对话。可原样重试。'}))
                 except SQLAlchemyError:
                     queue.put_nowait(('error', {'detail':'训练记录暂时无法读写。请保留原文，刷新核实后重试。'}))
                 except Exception:

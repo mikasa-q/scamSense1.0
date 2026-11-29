@@ -7,8 +7,8 @@ from sqlalchemy import select
 
 from .db import Review, StoryRun, StoryStep, Training, writer
 
-CURRENT = 'campus-forward.v1'
-CASE_FILES = {CURRENT: Path(__file__).with_name('campus-forward.v1.json')}
+CURRENT = 'campus-forward.v2'
+CASE_FILES = {v: Path(__file__).with_name(f'{v}.json') for v in ('campus-forward.v1', CURRENT)}
 
 
 @lru_cache
@@ -68,6 +68,7 @@ def snapshot(db, run):
     return dict(mode='story', id=s.id, created=s.created, closed=s.closed, version=run.version,
                 title=run.title, revision=run.revision, screen=run.screen, state=run.state,
                 history=steps(db, s.id), score_status=status, score_error=error,
+                score_retry_at=s.lock_until if run.score_status in ('failed', 'scoring') and s.lock_until else None,
                 rubric=rubric_for(run.rubric), report=review.payload if review else None)
 
 

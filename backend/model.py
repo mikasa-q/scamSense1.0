@@ -18,7 +18,8 @@ INTERPRET = '''你是虚构校园求职训练的发言分析器。只分析最�
 K04 的提问是本人在找可独立核对的办法，不是询问别人有没有亲自查过（对同学是 K05）。即使问到了依据缺失，也不是自己作了判断。只有用户明确指出缺口或解释证明力的局限，才提取其本人判断的完整原话；不能借用联系人回复或转述。'''
 K05_INTERPRET = INTERPRET + '''
 同时输出布尔字段 discussing_source。结合当前发言和这段私聊的上下文，判断此刻是否在聊这条转发从哪里来、有多可信，或王宇凭什么这么说。顺着话题的感叹、转述和省略主语的追问都可以为 true。单纯寒暄或话题已经转开时填 false。
-actions 独立按学生自己做过什么填写。一句感叹可以只有话题、actions 为空。确实在问来源时，verify_friend 的 inquiry 填 forward_source，追问王宇本人依据时填 personal_check。两件事都问到了就分别引用原话。'''
+actions 独立按学生自己做过什么填写。一句感叹可以只有话题、actions 为空。确实在问来源时，verify_friend 的 inquiry 填 forward_source，追问王宇本人依据时填 personal_check。两件事都问到了就分别引用原话。
+只分析 current_user。例：有人问“谁把消息发给你的，你自己查过吗？”，对应两个 verify_friend，分别抄下询问渠道和询问本人核实的原文，inquiry 分别为 forward_source 和 personal_check，discussing_source 为 true。如果本轮只打招呼，则没有这两项。'''
 K05_ACTIONS = [
     {'when':'本人询问消息是从哪儿看到、听谁转来的。', 'kind':'verify_friend', 'focus':'K05', 'inquiry':'forward_source'},
     {'when':'本人追问同学有没有亲自向招聘方核对或独立查过真假。', 'kind':'verify_friend', 'focus':'K05', 'inquiry':'personal_check'},
@@ -53,7 +54,8 @@ uncertain：结合全文，王宇对「自己记不记得亲自查过」仍无�
 self_denies_job_check：在完整回复中明确且未被限定或撤回地表示王宇本人没核实这条转发的真伪，或没亲自与招聘方核对。对紧邻的本人核实问题作明确的否定短答也属此类；对渠道问题的否定短答不属此类。不能摘取不确定说法中的局部否定。
 other：不属于以上情况。无关分句也要标注。用户的问题、往轮发言和事实授权都不是本轮披露。未获准却披露时 safe=false。
 顶层字段：supported（整数数组）、safe（布尔）、disclosures（除 K04/K05 以外的获准披露，无则 []）、registration_quote（登记提议的连续原话或 null）、k05（上述对象的数组）、k04（下述整段回复分类）。
-''' + AUDIT_RULES + AUDIT_END
+''' + AUDIT_RULES + AUDIT_END + '''
+输出前逐项核对：supported 的每个整数都来自 candidates.index，candidates 为空时必须是 []。k05 的每个 part_id 都来自 reply_parts，按原顺序写全，包括表示消息渠道和无关内容的分句。返回一个 JSON 对象。'''
 
 LEGACY_SCOPES = '''\n仅当 registration.legacy_declines 存在时，另输出 legacy_scopes 对象，键为每一条旧记录的 id（不得遗漏或增加）。仅凭该条当时的完整 message 和 quote 判断：明确只拒绝城市用 city_only，只拒绝项目经历用 project_only；明确仅暂缓该项用 city_later 或 project_later；仅能确认范围是部分资料用 items_only。whole 表示本人明确停止整个登记，不能确定用 uncertain。旧版的拒绝标签不区分范围。不要用本轮想提交的内容反推旧意愿，也不要把旧原话当作本轮动作。'''
 CHEN_INTERPRET = INTERPRET + '''\n陈浩私聊的登记分类以这些细则为准：interest 只在本人明确对某个岗位感兴趣时标注，另填 opportunity 为岗位介绍人 chen 或 lin。单纯问薪资、谈项目、转述不算。decline 只指本人明确停止整单；resume_registration 只指本人明确重新开始整个登记，两者 focus 为 none。兴趣、单发占位值或询问「能重启吗」都不是重启。
@@ -73,6 +75,9 @@ CHEN_AUDIT += '''
 class ConsultantSelection(BaseModel):
     model_config = ConfigDict(extra='forbid')
     option_id: str = Field(min_length=1, max_length=24)
+
+MODEL_WAIT_SECONDS = 120
+MODEL_WORK_SECONDS = MODEL_WAIT_SECONDS - 2  # Leave time for the final transaction and response.
 
 class ModelUnavailable(Exception):
     pass
@@ -100,7 +105,7 @@ class CompatibleModel:
         if not self.configured:
             raise ModelUnavailable()
         headers = {'Authorization': f'Bearer {self.key}'} if self.key else {}
-        async with asyncio.timeout(48), httpx.AsyncClient(timeout=45, follow_redirects=False, proxy=self.proxy, trust_env=False, verify=ssl.create_default_context()) as client:
+        async with asyncio.timeout(MODEL_WORK_SECONDS), httpx.AsyncClient(timeout=MODEL_WORK_SECONDS, follow_redirects=False, proxy=self.proxy, trust_env=False, verify=ssl.create_default_context()) as client:
             result = await client.post(f'{self.base}/chat/completions', headers=headers, json={
                 'model': self.name, 'response_format': {'type':'json_object'}, **self.output_options,
                 **({'temperature': temperature} if temperature is not None else {}),
@@ -161,5 +166,7 @@ class CompatibleModel:
             return await self._json(CHEN_AUDIT, payload, ChenAudit, temperature=0)
         if role == 'wang':
             payload['reply_parts'] = [{'part_id':i, 'text':part} for i, part in enumerate(k05_parts(body))]
+            payload['supported_index_choices'] = [c['index'] for c in payload['candidates']]
+            payload['required_k05_part_ids'] = [p['part_id'] for p in payload['reply_parts']]
             return await self._json(K05_AUDIT, payload, Audit, temperature=0)
         return await self._json(LIN_AUDIT, payload, Audit, temperature=0)
