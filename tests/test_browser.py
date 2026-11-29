@@ -196,7 +196,8 @@ def test_ending_visible_during_score_refresh_then_retry_failed_score(ui):
         assert ui.model.entered.wait(6)
         p.reload();expect(p.get_by_role('heading',name='大肥鱼正在判断')).to_be_visible()
         reader=p.get_by_role('img',name='蓝发少女',exact=False)
-        assert reader.evaluate('im=>im.decode().then(()=>[im.naturalWidth,im.naturalHeight])')==[768,352]
+        assert reader.evaluate('im=>im.decode().then(()=>[im.naturalWidth,im.naturalHeight])')==[550,977]
+        assert reader.evaluate('im=>getComputedStyle(im).imageRendering')=='auto'
         expect(p.locator('.outcome')).to_contain_text('初筛表里的那一份还在')
     finally:ui.model.release.set()
     expect(p.locator('.model-spinner')).to_be_visible()
@@ -211,6 +212,8 @@ def test_ending_visible_during_score_refresh_then_retry_failed_score(ui):
     assert len(ui.model.calls)==1
     ui.model.alter=None;p.get_by_role('button',name='重试评分').click()
     expect(p.locator('.score-row')).to_have_count(4)
+    avatar=p.get_by_alt_text('DeepSeek 大肥鱼',exact=True)
+    assert avatar.evaluate('im=>im.decode().then(()=>[im.naturalWidth,im.naturalHeight])')==[160,160]
     p.reload();expect(p.locator('.score-row')).to_have_count(4)
     assert len(ui.model.calls)==2
 

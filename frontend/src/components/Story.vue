@@ -103,7 +103,7 @@ function showStep(id:number){const el=document.getElementById(`step-${id}`) as H
       <button v-for="(o,i) in session.screen.options" :key="session.screen.id+o.id" class="action-option" :data-option="o.id" :disabled="choosing" @click="choose(o.id)"><span class="option-key" aria-hidden="true">{{String.fromCharCode(65+i)}}</span><span>{{o.label}}</span><ChevronRight :size="16" aria-hidden="true"/></button>
     </section>
     <section v-else-if="!judging" class="grade-sheet panel" aria-label="本局评分" aria-live="polite"><div class="eyebrow"><span></span> FIELD ASSESSMENT / 本局评分</div>
-      <template v-if="session.report"><div class="score-top"><div class="report-author"><img src="/story-art/reader-avatar.webp" width="52" height="52" alt="DeepSeek 大肥鱼"><h2>你的判断报告</h2></div><strong>{{session.report.total}}<small> / 100</small></strong></div>
+      <template v-if="session.report"><div class="score-top"><div class="report-author"><img src="/story-art/deepseek-reader-avatar.webp" width="52" height="52" alt="DeepSeek 大肥鱼"><h2>你的判断报告</h2></div><strong>{{session.report.total}}<small> / 100</small></strong></div>
         <article v-for="d in session.report.dimensions" :key="d.key" class="score-row"><div class="score-label"><h3>{{d.label}}</h3><b>{{d.score}} / {{d.max}}</b></div><div class="score-meter" aria-hidden="true"><i :style="{width:100*d.score/d.max+'%'}"></i></div><p>{{d.reason}}</p>
           <button v-for="c in d.citations" :key="c.id" class="citation" @click="showStep(c.id)"><CornerDownLeft :size="14" aria-hidden="true"/>第 {{c.seq}} 步 · {{c.label}}</button>
         </article><div class="suggestion"><b>下次可以这样做</b><p>{{session.report.suggestion}}</p></div>
