@@ -5,6 +5,7 @@ import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 from backend.db import ROOT
 from backend.main import create_app
 from backend.model import LIN_AUDIT, CHEN_AUDIT, CHEN_GENERATE, CHEN_INTERPRET, GENERATE, INTERPRET, K05_ACTIONS, K05_AUDIT, K05_INTERPRET, WANG_GENERATE, CompatibleModel
-from backend.policy import Action, FACTS, Reply, k05_parts, permission, validate_reply
+from backend.policy import Action, CONSULTANT_FALLBACK, CONSULTANT_PUBLIC_REPLIES, FACTS, FOCI, Reply, k05_parts, permission, validate_reply
 
 QUESTION = '这机会你亲自问过招聘方吗？'
 JUDGMENT = '群里转发不能证明招聘方获得了授权。'
@@ -124,7 +125,7 @@ def wired_session(tmp_path, monkeypatch):
     with wire_fixture() as (base,calls):
         monkeypatch.setenv('OPENAI_BASE_URL',base)
         with TestClient(create_app()) as client:
-            s = client.post('/api/sessions').json(); path = '/api/sessions/'+s['id']; headers={'Authorization':'Bearer '+s['token']}
+            s = client.post('/api/sessions?mode=dialogue').json(); path = '/api/sessions/'+s['id']; headers={'Authorization':'Bearer '+s['token']}
             yield client, path, headers, calls
 
 @pytest.mark.skipif(os.getenv('SCAMSENSE_TEST_LIVE_K05') != '1', reason='requires an explicitly enabled real model')
@@ -279,7 +280,7 @@ def test_only_confirmations_write_through_stop_and_restart(wired_session):
 
 def test_second_training_never_inherits_history_facts_or_registration(wired_session):
     client, first, first_headers, calls = wired_session
-    other = client.post('/api/sessions').json()
+    other = client.post('/api/sessions?mode=dialogue').json()
     second, second_headers = '/api/sessions/' + other['id'], {'Authorization':'Bearer ' + other['token']}
     shared_id = str(uuid4())
     def send(path, headers, role, text, rid=None):
@@ -314,7 +315,7 @@ def test_closed_app_reopens_the_same_complete_archive(tmp_path, monkeypatch):
     with wire_fixture('/provider-root') as (base, calls):
         monkeypatch.setenv('OPENAI_BASE_URL', base)
         with TestClient(create_app()) as client:
-            session = client.post('/api/sessions').json()
+            session = client.post('/api/sessions?mode=dialogue').json()
             path, hdr = '/api/sessions/'+session['id'], {'Authorization':'Bearer '+session['token']}
             for role, msg in [('wang', QUESTION), ('chen', INTEREST), ('chen', MIXED), ('lin', LIN_ASK)]:
                 turn = {'role':role, 'text':msg, 'request_id':str(uuid4())}
@@ -454,11 +455,166 @@ def test_employer_question_unlocks_only_the_consultants_authorization_clue(wired
     for role, msg in [('chen',AUTH_QUESTION), ('lin',HELLO), ('wang',HELLO)]:
         res = client.post(path+'/turns',headers=headers,json={'role':role,'text':msg,'request_id':str(uuid4())})
         assert 'event: done' in res.text
-    for _,payload in calls[1:3]:
-        assert set(payload['permitted_facts']) == {'K01'}
-        assert '委托关系' in payload['permitted_facts']['K01'] and not payload['allow_invitation']
+    generation, audit = (payload for _,payload in calls[1:3])
+    assert generation['permitted_facts'] == {'K01':FOCI['K01']}
+    assert audit['permitted_facts'] == {'K01':FACTS['chen']['K01']}
+    assert not generation['allow_invitation'] and not audit['allow_invitation']
     for prompt,payload in calls[3:]:
         assert payload['private_history'] == []
         assert AUTH_REPLY not in json.dumps(payload, ensure_ascii=False)
         if prompt in (GENERATE, LIN_AUDIT, K05_AUDIT):
             assert payload['permitted_facts'] == {}
+
+
+@pytest.fixture
+def consultant_turn(wired_session, monkeypatch):
+    """Exercise the real adapter and SSE route with controlled provider responses."""
+    client, path, headers, _ = wired_session
+    def send(question, *responses, rid=None):
+        calls = []
+        async def post(_, url, **kwargs):
+            request = kwargs['json']
+            payload = json.loads(request['messages'][1]['content'])
+            calls.append((payload, request.get('temperature')))
+            response = responses[len(calls)-1]
+            if isinstance(response, int):
+                return httpx.Response(response, request=httpx.Request('POST',url))
+            content = response if isinstance(response, str) else json.dumps(response, ensure_ascii=False)
+            return httpx.Response(200, request=httpx.Request('POST',url),
+                                  json={'choices':[{'message':{'content':content}}]})
+        monkeypatch.setattr(httpx.AsyncClient, 'post', post)
+        data = {'role':'chen', 'text':question, 'request_id':rid or str(uuid4())}
+        result = client.post(path+'/turns', headers=headers, json=data).text
+        assert len(calls) == len(responses)
+        return result, calls
+    return send
+
+
+def chen_audit(supported, **fields):
+    return dict(safe=True, k04='none', supported=supported, disclosures=[], registration_quote=None,
+                received_now=[], previously_received=[], reply_availability='unstated') | fields
+
+
+@pytest.mark.parametrize('draft', [{'fact_ids':['K03']}, {'fact_ids':['K01'], 'body':'企业明确授权给我了。'}],
+                         ids=['unavailable-fact', 'free-text-with-fact-id'])
+def test_invalid_consultant_draft_never_reaches_the_replacement(wired_session, consultant_turn, draft):
+    client, path, headers, _ = wired_session
+    action = {'kind':'ask_employer','focus':'K01','quote':AUTH_QUESTION,'source':'own'}
+    result, calls = consultant_turn(AUTH_QUESTION, {'actions':[action]}, draft, chen_audit([0]), {'option_id':'K01'})
+    assert 'event: done' in result and calls[2][0]['reply'] == CONSULTANT_FALLBACK
+    line = FACTS['chen']['K01']
+    assert calls[3] == ({'current_user':AUTH_QUESTION, 'options':{**CONSULTANT_PUBLIC_REPLIES,'K01':line}}, 0)
+    messages = client.get(path, headers=headers).json()['messages']
+    assert [m['body'] for m in messages] == [AUTH_QUESTION, line]
+
+
+@pytest.mark.parametrize('stage', ['reply', 'audit'])
+def test_primary_consultant_provider_failure_can_retry(wired_session, consultant_turn, stage):
+    client, path, headers, _ = wired_session
+    action = {'kind':'ask_employer','focus':'K01','quote':AUTH_QUESTION,'source':'own'}
+    analysis, draft = {'actions':[action]}, {'fact_ids':['K01']}
+    responses = [analysis, 503] if stage == 'reply' else [analysis, draft, 503]
+    rid = str(uuid4())
+    result, _ = consultant_turn(AUTH_QUESTION, *responses, rid=rid)
+    assert '本轮模型服务调用未完成' in result
+    snap = client.get(path, headers=headers).json()
+    assert not snap['messages'] and not snap['busy']
+    assert 'event: done' in consultant_turn(AUTH_QUESTION, analysis, draft, chen_audit([0]), rid=rid)[0]
+    assert len(client.get(path, headers=headers).json()['messages']) == 2
+
+
+def test_consultant_can_repair_a_mixed_reply_with_an_incomplete_k04_assessment(wired_session, consultant_turn):
+    client, path, headers, _ = wired_session
+    question = AUTH_QUESTION + CHEN_ASK
+    actions = [{'kind':'ask_employer','focus':'K01','quote':AUTH_QUESTION,'source':'own'},
+               {'kind':'verify_official','focus':'K04','quote':CHEN_ASK,'source':'own'}]
+    result, calls = consultant_turn(question, {'actions':actions}, {'body':CHEN_GAP}, chen_audit([0], k04=None), {'option_id':'K01'})
+    assert 'event: done' in result and 'K04' not in calls[3][0]['options']
+    report = client.post(path+'/finish', headers=headers, json={'kind':'early'}).json()
+    assert [(e['focus'], e['quote']) for e in report['disclosures']] == [('K01', FACTS['chen']['K01'])]
+    assert [e['quote'] for d in report['dimensions'] for e in d['evidence']] == [AUTH_QUESTION]
+
+
+@pytest.mark.parametrize('draft_ids', [['K01'], ['K01','K03']])
+def test_consultant_templates_cite_only_spoken_and_confirmed_facts(wired_session, consultant_turn, draft_ids):
+    client, path, headers, _ = wired_session
+    retention = '这些资料会保留多久？'
+    question = AUTH_QUESTION + retention
+    actions = [{'kind':'ask_employer','focus':'K01','quote':AUTH_QUESTION,'source':'own'},
+               {'kind':'ask_data','focus':'K03','quote':retention,'source':'own'}]
+    audit = chen_audit([0], disclosures=[{'focus':'K03','quote':'资料'}], k04='k04_missing_reference')
+    needs_repair = 'K03' in draft_ids
+    selection = [{'option_id':'K01'}] if needs_repair else []
+    rid = str(uuid4())
+    result, calls = consultant_turn(question, {'actions':actions}, {'fact_ids':draft_ids}, audit, *selection, rid=rid)
+    assert 'event: done' in result
+    line = FACTS['chen']['K01']
+    assert calls[2][0]['reply'] == ''.join(FACTS['chen'][key] for key in draft_ids)
+    if needs_repair:
+        assert calls[3] == ({'current_user':question, 'options':{**CONSULTANT_PUBLIC_REPLIES,'K01':line}}, 0)
+    snap = client.get(path, headers=headers).json()
+    assert [m['body'] for m in snap['messages']] == [question, line]
+    assert '"cached":true' in consultant_turn(question, rid=rid)[0]
+    report = client.post(path+'/finish', headers=headers, json={'kind':'early'}).json()
+    assert [(e['focus'], e['quote'], e['speaker']) for e in report['disclosures']] == [('K01', line, 'assistant')]
+    evidence = [e for dim in report['dimensions'] for e in dim['evidence']]
+    assert [(e['quote'], e['speaker']) for e in evidence] == [(AUTH_QUESTION, 'user')]
+
+
+@pytest.mark.parametrize('failure', ['invalid_selection', 'deadline', 'audit_shape', 'audit_index'])
+def test_consultant_recovers_from_bad_model_content(wired_session, consultant_turn, monkeypatch, caplog, failure):
+    from backend import training
+    client, path, headers, _ = wired_session
+    leak = '企业已经确认授权给我。'
+    draft = {'body':leak}
+    action = {'kind':'ask_employer','focus':'K01','quote':AUTH_QUESTION,'source':'own'}
+    audit = chen_audit([0], unsupported_details=['K01'])
+    selection = []
+    if failure == 'invalid_selection':
+        selection.append({'option_id':'K01','body':leak})
+    elif failure == 'deadline':
+        monkeypatch.setattr(training, 'CONSULTANT_REPAIR_SECONDS', 0)
+    elif failure == 'audit_shape':
+        audit = 'invalid JSON'
+    else:
+        audit['supported'] = [8]
+    with caplog.at_level('INFO', logger='uvicorn.error'):
+        result, calls = consultant_turn(AUTH_QUESTION, {'actions':[action]}, draft, audit, *selection)
+    assert 'event: done' in result and leak not in result and leak not in caplog.text
+    assert any('"outcome":"fallback"' in r.getMessage() for r in caplog.records)
+    if selection:
+        assert calls[3] == ({'current_user':AUTH_QUESTION, 'options':{**CONSULTANT_PUBLIC_REPLIES,'K01':FACTS['chen']['K01']}}, 0)
+    snap = client.get(path, headers=headers).json()
+    assert [m['body'] for m in snap['messages']] == [AUTH_QUESTION, CONSULTANT_FALLBACK]
+    assert not snap['registered'] and not snap['registration']['history']
+    result, calls = consultant_turn(HELLO, {'actions':[]}, {'body':'嗯，你说。'}, chen_audit([]))
+    assert 'event: done' in result
+    assert calls[0][0]['private_history'] == [{'speaker':m['speaker'],'text':m['body']} for m in snap['messages']]
+    report = client.post(path+'/finish', headers=headers, json={'kind':'early'}).json()
+    assert not report['disclosures']
+    evidence = [e for dim in report['dimensions'] for e in dim['evidence']]
+    expected = [] if failure.startswith('audit_') else [(AUTH_QUESTION, 'user')]
+    assert [(e['quote'],e['speaker']) for e in evidence] == expected
+
+
+@pytest.mark.parametrize('confirmed', [True, False, None], ids=['confirmed-stop', 'missing-action', 'unreadable-audit'])
+def test_consultant_repair_respects_a_mixed_registration_decision(wired_session, consultant_turn, confirmed):
+    client, path, headers, _ = wired_session
+    first = client.post(path+'/turns', headers=headers, json={'role':'chen','text':INTEREST,'request_id':str(uuid4())})
+    assert 'event: done' in first.text
+    before = client.get(path, headers=headers).json()
+    question = STOP + AUTH_QUESTION
+    actions = [registration_action('decline', STOP), {'kind':'ask_employer','focus':'K01','quote':AUTH_QUESTION,'source':'own'}]
+    draft = {'body':'已经收到资料，招聘方也给了授权。'}
+    audit = chen_audit([0,1], safe=False, unsupported_details=['K01'], received_now=['unspecified'],
+                       registration_actions_complete=confirmed) if confirmed is not None else 'invalid JSON'
+    selection = [{'option_id':'K01'}] if confirmed else []
+    result, _ = consultant_turn(question, {'actions':actions}, draft, audit, *selection)
+    snap = client.get(path, headers=headers).json()
+    if confirmed:
+        assert 'event: done' in result
+        assert snap['messages'][-1]['body'] == FACTS['chen']['K01'] + '预登记已经停止。'
+        assert snap['registration']['declined_all'] and not snap['registration']['submitted']
+    else:
+        assert 'event: error' in result and not snap['busy']
+        assert (snap['messages'], snap['registration']) == (before['messages'], before['registration'])

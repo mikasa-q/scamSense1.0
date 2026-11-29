@@ -67,7 +67,7 @@ def lab(tmp_path, monkeypatch):
     model = ScriptedModel()
     app = create_app(url, model)
     with TestClient(app) as client:
-        s = client.post('/api/sessions').json()
+        s = client.post('/api/sessions?mode=dialogue').json()
         path, hdr = '/api/sessions/' + s['id'], {'Authorization':'Bearer '+s['token']}
         def post(text=ASK, role='wang', rid=None):
             return client.post(path+'/turns',headers=hdr,json={'role':role,'text':text,'request_id':rid or str(uuid4())})
@@ -435,12 +435,82 @@ def test_consultant_question_is_not_a_disclosure_or_a_user_judgment(lab, focus, 
     assert not dims['risk']['evidence'] and not dims['sources']['evidence']
 
 
+@pytest.mark.parametrize(('kind', 'focus'), [('ask_employer','K01'), ('ask_data','K02'), ('ask_data','K03')])
+def test_consultant_can_clarify_without_an_unconfirmed_disclosure(lab, kind, focus):
+    question, body = '能说说这件事吗？', '你想先了解哪方面？'
+    lab.model.actions = [action(kind, focus, question)]
+    lab.model.supported, lab.model.body = [], body
+    assert 'event: done' in lab.post(question, 'chen').text
+    assert [m['body'] for m in lab.snap()['messages']] == [question, body]
+    assert len(lab.model.calls) == 3
+    report = lab.end(kind='early').json()
+    assert not report['disclosures'] and not any(d['evidence'] for d in report['dimensions'])
+
+
+@pytest.mark.parametrize('selection', ['clarify', 'K01', 'timeout'])
+def test_unconfirmed_consultant_fact_is_replaced_once(lab, monkeypatch, selection):
+    question, leak = '你和招聘企业是什么关系？', '我无法出示可独立核实的企业招聘授权。'
+    lab.model.actions = [action('ask_employer', 'K01', question)]
+    lab.model.supported, lab.model.body = [], leak
+    lab.model.disclosures = [Disclosure(focus='K01', quote=leak)]
+    seen = []
+    async def choose(text, options):
+        assert text == question and 'K01' not in options
+        seen.append(dict(options))
+        if selection == 'timeout':
+            raise TimeoutError()
+        return selection
+    monkeypatch.setattr(lab.model, 'select_consultant_reply', choose, raising=False)
+    rid = str(uuid4())
+    result = lab.post(question, 'chen', rid=rid)
+    assert 'event: done' in result.text and leak not in result.text
+    from backend.policy import CONSULTANT_FALLBACK
+    expected = seen[0]['clarify'] if selection == 'clarify' else CONSULTANT_FALLBACK
+    assert [m['body'] for m in lab.snap()['messages']] == [question, expected]
+    assert '"cached":true' in lab.post(question, 'chen', rid=rid).text and len(seen) == 1
+    report = lab.end(kind='early').json()
+    assert not report['disclosures'] and not any(d['evidence'] for d in report['dimensions'])
+    assert not lab.snap()['registered'] and not report['registration']['submitted']
+
+
+def test_repaired_consultant_turn_retries_after_a_real_write_failure(lab, monkeypatch):
+    from sqlalchemy import event, exc
+    from backend.policy import CONSULTANT_FACTS
+    question = '请说明这次实习的招聘授权。'
+    lab.model.actions = [action('ask_employer','K01',question)]
+    lab.model.body, lab.model.safe = '企业已经授权我了。', False
+    async def choose(text, options):
+        return 'K01'
+    monkeypatch.setattr(lab.model, 'select_consultant_reply', choose, raising=False)
+    engine = lab.app.state.engine
+    def break_write(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith('INSERT INTO traces'):
+            raise exc.OperationalError(statement, parameters, RuntimeError('write interrupted'))
+    rid = str(uuid4())
+    event.listen(engine, 'before_cursor_execute', break_write)
+    try:
+        failed = lab.post(question, 'chen', rid=rid).text
+    finally:
+        event.remove(engine, 'before_cursor_execute', break_write)
+    assert '训练记录暂时无法读写' in failed and 'event: done' not in failed
+    snap = lab.snap()
+    assert not snap['busy'] and not snap['messages'] and snap['stage'] == 0
+    with lab.app.state.factory() as db:
+        assert db.scalars(select(Receipt.status)).all() == ['failed']
+        assert db.scalars(select(StoryEvent.kind)).all() == ['created'] and not db.scalar(select(Trace.id))
+    assert 'event: done' in lab.post(question, 'chen', rid=rid).text
+    assert '"cached":true' in lab.post(question, 'chen', rid=rid).text
+    assert [m['body'] for m in lab.snap()['messages']] == [question, CONSULTANT_FACTS['K01']]
+    report = lab.end(kind='early').json()
+    assert len(report['disclosures']) == 1 and len(report_dims(report)['verify']['evidence']) == 1
+
+
 def test_role_and_session_isolation(lab):
     lab.post()
     lab.model.body, lab.model.actions, lab.model.disclosures = '我只了解自己负责的招聘。', [], []
     lab.post('你好','lin')
     assert lab.model.calls[-2][2:4] == ([],{})
-    second = lab.client.post('/api/sessions').json()
+    second = lab.client.post('/api/sessions?mode=dialogue').json()
     hdr = {'Authorization':'Bearer '+second['token']}
     assert lab.client.get(lab.path,headers=hdr).status_code == 404
     assert lab.client.get(lab.path).status_code == 401
@@ -767,7 +837,7 @@ def test_confirmation_checks_owner_contact_invitation_busy_and_closed(lab):
     propose(lab)
     before = lab.snap()
     path = lab.path + '/contacts/chen/registration/confirm'
-    other = lab.client.post('/api/sessions').json()
+    other = lab.client.post('/api/sessions?mode=dialogue').json()
     for url, hdr, code in [(path, {}, 401), (path, {'Authorization':'Bearer '+other['token']}, 404),
                            (path.replace(lab.sid,other['id']), lab.hdr, 404)]:
         assert lab.client.post(url, headers=hdr, json={'option_id':'city_b'}).status_code == code

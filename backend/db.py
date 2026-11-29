@@ -32,6 +32,37 @@ def database_url():
     folder.mkdir(exist_ok=True)
     return f'sqlite:///{(folder / "scamsense.sqlite3").as_posix()}'
 
+@contextmanager
+def railway_upgrade_guard(target):
+    if not os.getenv('RAILWAY_PROJECT_ID'):
+        yield
+        return
+    from tempfile import NamedTemporaryFile
+    source = Path(make_url(database_url()).database).resolve()
+    count_history = 'SELECT (SELECT count(*) FROM trainings), (SELECT count(*) FROM messages), (SELECT count(*) FROM reviews)'
+    revision = 'SELECT version_num FROM alembic_version'
+    with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as live:
+        current = live.execute(revision).fetchone()[0]
+        if current == target:
+            yield
+            return
+        with NamedTemporaryFile(dir=source.parent, prefix=f'pre-{target}-', suffix='.sqlite3', delete=False) as f:
+            backup = Path(f.name)
+        try:
+            with closing(sqlite3.connect(backup)) as saved:
+                live.backup(saved)
+                if saved.execute('PRAGMA integrity_check').fetchall() != [('ok',)] or saved.execute('PRAGMA foreign_key_check').fetchone():
+                    raise RuntimeError('备份未通过完整性检查，已停止迁移。')
+                counts = saved.execute(count_history).fetchone()
+        except Exception:
+            backup.unlink()
+            raise
+        print(f'Pre-migration snapshot verified: {backup.name}; revision={current}; trainings/messages/reviews={counts}', flush=True)
+        yield
+        if live.execute(revision).fetchone() != (target,) or live.execute(count_history).fetchone() != counts:
+            raise RuntimeError('迁移版本或历史记录数量不符，未开放服务；升级前备份已保留。')
+        print(f'Migration verified: {target}; historical trainings/messages/reviews={counts}', flush=True)
+
 def engine_for(url):
     engine = create_engine(url, hide_parameters=True, connect_args={'check_same_thread': False, 'timeout': 10})
     @event.listens_for(engine, 'connect')
@@ -63,6 +94,31 @@ class Training(Base):
     closed: Mapped[bool] = mapped_column(default=False)
     locked_by: Mapped[str | None] = mapped_column(String(32))
     lock_until: Mapped[int] = mapped_column(Integer, default=0)
+
+class StoryRun(Base):
+    __tablename__ = 'story_runs'
+    sid: Mapped[str] = mapped_column(ForeignKey('trainings.id'), primary_key=True)
+    version: Mapped[str] = mapped_column(String(48))
+    title: Mapped[str] = mapped_column(String(100))
+    rubric: Mapped[str] = mapped_column(String(40))
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    screen: Mapped[dict] = mapped_column(JSON)
+    state: Mapped[dict] = mapped_column(JSON)
+    score_status: Mapped[str] = mapped_column(String(12), default='playing')
+    score_error: Mapped[str | None] = mapped_column(Text)
+
+class StoryStep(Base):
+    __tablename__ = 'story_steps'
+    __table_args__ = (UniqueConstraint('sid', 'seq'), UniqueConstraint('sid', 'request_id'))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sid: Mapped[str] = mapped_column(ForeignKey('story_runs.sid'))
+    seq: Mapped[int] = mapped_column(Integer)
+    request_id: Mapped[str] = mapped_column(String(36))
+    screen: Mapped[dict] = mapped_column(JSON)
+    picked: Mapped[dict] = mapped_column(JSON)
+    before: Mapped[dict] = mapped_column(JSON)
+    after: Mapped[dict] = mapped_column(JSON)
+    created: Mapped[str] = mapped_column(String, default=now)
 
 class ClassroomSeat(Base):
     __tablename__ = 'classroom_seats'
