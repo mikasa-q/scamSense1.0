@@ -152,7 +152,11 @@ def test_play_each_ending_refresh_archive_and_locate_citation(ui,ending):
 def test_role_owned_clues_and_early_footer_change_later_scene_on_mobile(ui):
     from playwright.sync_api import expect
     p=ui.page;p.set_viewport_size({'width':390,'height':844});enter(p)
+    art=p.locator('.scene-cel')
+    expect(art).to_have_attribute('data-cel','classroom')
+    assert art.locator('img').evaluate('im=>im.decode().then(()=>[im.naturalWidth,im.naturalHeight])')==[768,280]
     walk(p,'ask_wang'); expect(p.locator('.clue-group').filter(has_text='王宇')).to_contain_text('转发人没有向企业核实')
+    expect(art).to_have_attribute('data-cel','window')
     walk(p,'keep_original'); expect(p.locator('.scene-sheet')).to_contain_text('你拿到的是春季交流会的图')
     walk(p,'ask_terms hold_card'); expect(p.locator('[data-option=use_footer]')).to_be_visible()
     assert p.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -190,7 +194,9 @@ def test_ending_visible_during_score_refresh_then_retry_failed_score(ui):
     try:
         expect(p.locator('#scene-title')).to_have_text('留在表里的一份副本')
         assert ui.model.entered.wait(6)
-        p.reload();expect(p.get_by_role('heading',name='正在按选择轨迹评分')).to_be_visible()
+        p.reload();expect(p.get_by_role('heading',name='大肥鱼正在判断')).to_be_visible()
+        reader=p.get_by_role('img',name='蓝发少女',exact=False)
+        assert reader.evaluate('im=>im.decode().then(()=>[im.naturalWidth,im.naturalHeight])')==[768,352]
         expect(p.locator('.outcome')).to_contain_text('初筛表里的那一份还在')
     finally:ui.model.release.set()
     expect(p.locator('.model-spinner')).to_be_visible()
