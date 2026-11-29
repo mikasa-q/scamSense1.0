@@ -1,11 +1,13 @@
 import asyncio
 import hashlib
+import re
 import secrets
 import time
 from fastapi import HTTPException
 import httpx
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
+from . import dialogue_case
 from .db import Ending, Message, Receipt, RegistrationConfirmation, RegistrationEntry, Review, StoryEvent, Trace, Training, evidence_rows, uid, writer
 from .diagnostics import ModelJSONError, Rule, RuleRejected, log_consultant_outcome, log_turn_failure
 from .model import MODEL_WAIT_SECONDS, MODEL_WORK_SECONDS, ModelUnavailable
@@ -79,13 +81,15 @@ def is_busy(s):
 
 def snapshot(factory, sid):
     with factory() as db:
+        db.connection().exec_driver_sql('BEGIN')
         s = db.get(Training, sid)
         messages = db.execute(select(Message, Receipt.request_id).join(Receipt, Message.receipt == Receipt.id)
                               .where(Message.sid == sid, Receipt.sid == sid).order_by(Message.id)).all()
         review = db.get(Review, sid)
         return dict(id=s.id, created=s.created, stage=s.stage, closed=s.closed, busy=is_busy(s),
                     registered=was_invited(db, sid), registration=registration_snapshot(db, sid),
-                    messages=[message_dict(m, rid) for m, rid in messages], review=saved_review(review))
+                    messages=[message_dict(m, rid) for m, rid in messages], review=saved_review(review),
+                    case_progress=dialogue_case.snapshot(db, s))
 
 def reserve(factory, sid, request_id, role, text, configured, classroom=None):
     fingerprint = digest(role + '\0' + text)
@@ -127,13 +131,13 @@ def private_context(factory, sid, role):
             registration['declined_all'], pending = registration_controls(db, sid)
             if pending:
                 registration['legacy_declines'] = pending
-        return history, previous, registration
+        return history, previous, registration, dialogue_case.event_ids(db, sid)
 
 def record_event(db, s, kind, stage, mid=None):
     s.stage = max(s.stage, stage)
     db.add(StoryEvent(sid=s.id, kind=kind, stage=s.stage, message_id=mid))
 
-def store_turn(factory, sid, rid, attempt, role, text, body, actions, disclosed, reg, registered, legacy_scopes):
+def store_turn(factory, sid, rid, attempt, role, text, body, actions, disclosed, reg, registered, legacy_scopes, discussing_source=False):
     with writer(factory) as db:
         s, receipt = db.get(Training, sid), db.get(Receipt, rid)
         if s.closed or s.locked_by != attempt or receipt.attempt != attempt or not is_busy(s):
@@ -168,6 +172,7 @@ def store_turn(factory, sid, rid, attempt, role, text, body, actions, disclosed,
             kind = K04_BY_ROLE[role] if focus == 'K04' else 'disclosure'
             db.add(Trace(sid=sid, message_id=reply.id, kind=kind, focus=focus, quote=quote, why=WHY[kind]))
             s.stage = max(s.stage, 3)
+        dialogue_case.record(db, s, user, actions, discussing_source)
         receipt.status, s.locked_by, s.lock_until = 'done', None, 0
 
 def fail_turn(factory, sid, rid, attempt):
@@ -236,21 +241,67 @@ async def repair_consultant_reply(model, text, permitted, deadline):
     return body, disclosed, issue
 
 
+async def case_exchange(model, role, history, text, ids, updates, candidates, progress):
+    seen = set(ids)
+    proposed = dialogue_case.next_events(seen, candidates)
+    material = dialogue_case.public_context(proposed)
+    progress('联系人正在查看本场材料')
+    try:
+        draft = (await model.case_reply(role, history, text, updates, material)).body
+        check_generated(draft)
+    except (ModelJSONError, RuleRejected):
+        draft = ''
+    progress('正在核对你的行动和案情进展')
+    reading = await model.read_case(role, history, text, updates, material, draft)
+    proposed_kinds = {a.kind for a in candidates}
+    moves = []
+    consistent = True
+    for action in reading.actions:
+        if not action.quote.strip() or action.quote not in text:
+            consistent = False
+            continue
+        if action.kind in proposed_kinds or action.kind in ('case_follow', 'case_fee'):
+            moves.append(action)
+        else:
+            # Disagreement may advance public news but cannot act or earn evidence for the student.
+            consistent = False
+            moves.append(dialogue_case.CaseAction(kind='case_follow', quote=action.quote))
+    events = dialogue_case.next_events(seen, moves)
+    clean_draft = not re.search(r'<\|[^>]*\|>|[}\]]\s*(?:assistant|system|user)\s*[{\[]', draft, re.I)
+    # Stop/payment outcomes are receipts from the case, including whether money has actually returned.
+    if events and events[-1] in ('stopped', 'filed'):
+        return dialogue_case.scene_reply(role, ids, events), moves
+    if draft and clean_draft and consistent and reading.safe_reply and events == proposed:
+        return draft, moves
+    return dialogue_case.scene_reply(role, ids, events), moves
+
+
 async def run_turn(factory, model, sid, reservation, role, text, progress):
     rid, attempt = reservation
     deadline = asyncio.get_running_loop().time() + TURN_MODEL_BUDGET
     stage = 'database_read'
     try:
-        history, previous, registration = private_context(factory, sid, role)
+        history, previous, registration, case_ids = private_context(factory, sid, role)
+        updates = dialogue_case.public_context(['opening', *case_ids])
+        public_args = (updates,) if hasattr(model, 'read_case') else ()
         registered = registration is not None and registration['invited']
         progress('正在理解你的发言')
         stage = 'analysis_api'
         async with asyncio.timeout_at(deadline):
-            analysis = await model.analyze(role, history, text, registration)
+            analysis = await model.analyze(role, history, text, registration, *public_args)
         stage = 'turn_processing'
         actions = validate_actions(analysis, text, role, registered)
         plan, context, legacy_scopes = prepare_registration(registration, analysis, actions)
         discussing_source = isinstance(analysis, WangAnalysis) and analysis.discussing_source
+        case_only = (all(a.kind in dialogue_case.CASE_ACTIONS for a in actions)
+                     and (bool(actions) or (bool(history) and 'fee' in case_ids and not registered and not discussing_source)))
+        if case_only and not legacy_scopes and public_args:
+            stage = 'case_dialogue_api'
+            async with asyncio.timeout_at(deadline):
+                body, moves = await case_exchange(model, role, history, text, case_ids, updates, actions, progress)
+            stage = 'database_save'
+            store_turn(factory, sid, rid, attempt, role, text, body, moves, {}, None, registered, {})
+            return True
         facts, invite = permission(role, actions, previous, plan, discussing_source=discussing_source)
         progress('联系人正在组织回复')
         stage = 'reply_api'
@@ -260,7 +311,7 @@ async def run_turn(factory, model, sid, reservation, role, text, progress):
         outcome = 'original'
         try:
             async with asyncio.timeout_at(deadline):
-                reply = await model.reply(role, history, text, facts, invite, context)
+                reply = await model.reply(role, history, text, facts, invite, context, *public_args)
             stage = 'turn_processing'
             check_generated(reply.body)
         except (ModelJSONError, RuleRejected) as exc:
@@ -275,7 +326,7 @@ async def run_turn(factory, model, sid, reservation, role, text, progress):
         registration_changes = plan is not None and bool(plan.this_turn or plan.allow_invitation or legacy_scopes)
         try:
             async with asyncio.timeout_at(deadline):
-                audit = await model.audit(role, history, text, facts, invite, actions, reply.body, context)
+                audit = await model.audit(role, history, text, facts, invite, actions, reply.body, context, *public_args)
             stage = 'turn_processing'
             if role == 'chen':
                 consultant_turn = (consultant_turn or isinstance(reply, RenderedConsultantReply) or bool(audit.unsupported_details)
@@ -325,7 +376,7 @@ async def run_turn(factory, model, sid, reservation, role, text, progress):
                     body = acknowledge_registration(body, plan)
                 valid = [a for a in valid if a.kind not in REGISTRATION_ACTIONS or a in plan.this_turn]
         stage = 'database_save'
-        store_turn(factory, sid, rid, attempt, role, text, body, valid, disclosed, reg, registered, legacy_scopes)
+        store_turn(factory, sid, rid, attempt, role, text, body, valid, disclosed, reg, registered, legacy_scopes, discussing_source)
         if consultant_turn:
             log_consultant_outcome(outcome, reason, repair_issue)
         return True

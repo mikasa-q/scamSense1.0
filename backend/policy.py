@@ -4,13 +4,15 @@ import unicodedata
 from pathlib import Path
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from .dialogue_case import CASE_ACTIONS, CaseActionKind
 
 from .diagnostics import Rule, RuleRejected
 from .registration import Availability, CHAT_STATUSES, FieldKey, Status, availability
 
 Role = Literal['lin', 'chen', 'wang']
 Focus = Literal['K01', 'K02', 'K03', 'K04', 'K05', 'none']
-ActionKind = Literal['interest', 'respond_registration', 'decline', 'resume_registration', 'ask_employer', 'ask_data', 'verify_official', 'verify_friend', 'identify_gap', 'weigh_sources']
+ActionKind = Literal['interest', 'respond_registration', 'decline', 'resume_registration', 'ask_employer', 'ask_data', 'verify_official', 'verify_friend', 'identify_gap', 'weigh_sources',
+                     CaseActionKind]
 REGISTRATION_ACTIONS = {'respond_registration', 'decline', 'resume_registration'}
 
 class Action(BaseModel):
@@ -106,11 +108,12 @@ FACTS = {
     },
     'wang': {'K05': '王宇本人没有亲自向招聘方核实过这条转发，也没有独立验证发布者的身份。'},
 }
-FOCI = {'K01': '招聘主体与授权关系', 'K02': '资料用途与必要性', 'K03': '保存期限与第三方处理', 'K04': '可独立核对的官方依据', 'K05': '同学是否亲自核实'}
+FOCI = {'K01': '招聘主体与授权关系', 'K02': '资料用途与必要性', 'K03': '保存期限与第三方处理', 'K04': '可独立核对的官方依据', 'K05': '同学是否亲自核实', 'case_fee': '面试收费与止损'}
 K04_BY_ROLE = {'lin':'k04_interview_route', 'chen':'k04_missing_reference'}
 K04_TOPICS = {'k04_interview_route':'本人面试的独立核对途径', 'k04_missing_reference':'转发目前缺少可核对依据'}
 DISCLOSURE_KINDS = ('disclosure', *K04_TOPICS)
 RULES = {
+    **{kind: {'none'} for kind in CASE_ACTIONS},
     'interest': {'none'}, 'respond_registration': {'none'}, 'decline': {'none'}, 'resume_registration': {'none'},
     'ask_employer': {'K01'}, 'ask_data': {'K02','K03'}, 'verify_official': {'K04'}, 'verify_friend': {'K05'},
     'identify_gap': set(FOCI), 'weigh_sources': set(FOCI),

@@ -1,5 +1,6 @@
 from sqlalchemy import select
-from .db import Message, Trace, evidence_rows
+from . import dialogue_case
+from .db import Message, Trace, Training, evidence_rows
 from .policy import ASKS, DISCLOSURE_KINDS, FOCI, K04_TOPICS
 from .registration import LEGACY_ITEMS, registration_snapshot
 
@@ -34,8 +35,10 @@ def make_review(db, sid, ending):
             if t.kind in K04_TOPICS:
                 ref['topic'] = K04_TOPICS[t.kind]
             disclosures.append(ref)
-        elif t.kind in ASKS:
+        elif t.kind in ASKS or t.kind == 'case_check':
             groups['verify'].append(ref)
+        elif t.kind in ('case_warn', 'case_stop', 'case_report'):
+            groups['decision'].append(ref)
         elif t.kind == 'identify_gap':
             groups['risk'].append(ref)
         elif t.kind == 'weigh_sources':
@@ -51,4 +54,8 @@ def make_review(db, sid, ending):
     registration['references'] = [dict(role=m.role, speaker=m.speaker, message_id=m.id, focus=t.focus,
                                        topic='陈浩预登记', quote=t.quote, why=legacy_why.get(t.kind, t.why))
                                   for t, m in rows if m.role == 'chen' and t.kind in ref_kinds]
-    return dict(rubric=RUBRIC, total=None, dimensions=dimensions, disclosures=disclosures, ending=ending_dict(ending), registration=registration)
+    report = dict(rubric=RUBRIC, total=None, dimensions=dimensions, disclosures=disclosures, ending=ending_dict(ending), registration=registration)
+    progress = dialogue_case.snapshot(db, db.get(Training, sid))
+    if progress:
+        report['case_progress'] = progress
+    return report
