@@ -1,0 +1,307 @@
+{
+  "version": "campus-forward.v2",
+  "title": "那张被裁掉页脚的海报",
+  "start": "forward",
+  "rubric": "choice-evidence.v2",
+  "initial_state": {"original": false, "notice": false, "submitted": false, "stopped": false, "forwarded": false, "applied": false, "warned": false, "saved_notice": false, "fee_checked": false, "paid": false, "paid_again": false, "reported": false},
+  "nodes": {
+    "forward": {
+      "place": "周三午休 · 班级求职群",
+      "title": "一张少了页脚的海报",
+      "intro": "刚下数据库课，群里跳出一张截图：『Python 后端实习，课程项目也可投』。图片底部被裁掉了，下面跟着一张招聘顾问的名片。下午的校招会也有一个相似的岗位。",
+      "lines": [
+        {"role": "wang", "text": "这不正好是你想找的实习吗？我把群里的图转过来了。名片是跟图一起发的。", "clue": "名片随截图转发"}
+      ],
+      "question": "离下午第一节课还有十分钟，你先做哪件事？",
+      "options": [
+        {"id": "ask_wang", "label": "问王宇：这张图最先是从哪儿来的？", "to": "source"},
+        {"id": "meet_chen", "label": "点开名片，先听陈浩介绍岗位。", "to": "intake"},
+        {"id": "visit_booth", "label": "收起截图，去校招会找负责这个方向的 HR。", "to": "booth"}
+      ]
+    },
+    "source": {
+      "place": "午休 · 与王宇私聊",
+      "title": "相册里还有一张原图",
+      "intro": "王宇翻了一会儿相册，找到了截图之前的那版海报。",
+      "lines": [
+        {"role": "wang", "text": "是隔壁学院的实习群先发的，我没找公司问过。你看，没裁的这张，页脚写着『春季实习交流会』。", "clue": "原图属于春季活动，转发人没有向企业核实"}
+      ],
+      "question": "王宇问要不要把这张原图也传给你。",
+      "options": [
+        {"id": "keep_original", "label": "收下完整原图，带着页脚去问陈浩是哪一批招聘。", "set": {"original": true}, "to": "intake"},
+        {"id": "go_booth", "label": "先不存图，去展位听听企业自己的流程。", "to": "booth"}
+      ]
+    },
+    "intake": {
+      "place": "下午 · 招聘顾问的消息",
+      "title": "一张可以留空的意向卡",
+      "intro": "陈浩说这批实习主要做接口和数据库维护，课程项目就可以。他发来一张练习用意向卡，项目栏可以留空；这不是企业的网申表。",
+      "lines": [
+        {"role": "chen", "when": {"original": true}, "text": "你拿到的是春季交流会的图。群里一直有人转，我现在收的是这学期的意向，两批名单不是一回事。", "clue": "陈浩区分旧活动和本期意向名单"},
+        {"role": "chen", "text": "我先做初筛，还没有企业的面试排期。想让我看看方向的话，可以用『模拟项目 A』占一行，不填也能继续聊。", "clue": "顾问初筛不是企业面试安排"}
+      ],
+      "question": "你怎么处理意向卡？",
+      "options": [
+        {"id": "send_card", "label": "提交模拟项目 A，让陈浩先看岗位匹配度。", "set": {"submitted": true}, "to": "weigh"},
+        {"id": "ask_terms", "label": "先问清谁能看到项目，以及这张卡会留多久。", "to": "terms"},
+        {"id": "leave_blank", "label": "把项目栏留空，去展位问林悦招聘流程。", "to": "booth"}
+      ]
+    },
+    "booth": {
+      "place": "下午 · 澄海科技校招展位",
+      "title": "展位上的另一份岗位介绍",
+      "intro": "展牌上写着『初级 Python 后端实习』。企业 HR 林悦递来本期校招手册，里面列了企业公开招聘栏的位置。",
+      "lines": [
+        {"role": "lin", "text": "我负责我们公司的技术面试。手册里的公开招聘栏能查到我这边的岗位和流程，但我没经手过你说的那张意向卡。", "clue": "林悦只能说明本企业流程，不能替顾问背书"}
+      ],
+      "question": "展位后面已经有人排队，你想带走哪条信息？",
+      "options": [
+        {"id": "read_notice", "label": "按校招手册自己查本期公告，记下应聘入口。", "set": {"notice": true}, "to": "weigh"},
+        {"id": "note_title", "label": "记下相同的岗位名，回去比较两边的说法。", "to": "weigh"},
+        {"id": "contact_terms", "label": "转问陈浩：意向卡上的资料会交给谁？", "to": "terms"}
+      ]
+    },
+    "terms": {
+      "place": "下午 · 与陈浩私聊",
+      "title": "谁能看到那一栏",
+      "intro": "陈浩把空卡和名单分开给你解释。卡是顾问自己收的，并不等于企业已经收到申请。",
+      "lines": [
+        {"role": "chen", "text": "我和做初筛的同事能看。进推荐名单前我会再问你。已经收进初筛表的那份，我现在给不了具体删除日期。", "clue": "初筛表的接收人已说明，留存期没有说明"}
+      ],
+      "question": "知道这个区别后，你准备怎样回复？",
+      "options": [
+        {"id": "hold_card", "label": "那先别收我的项目，等留存规则说清了再决定。", "to": "weigh"},
+        {"id": "limited_card", "label": "提交模拟项目 A 供初筛，进推荐名单前再问我。", "set": {"submitted": true}, "to": "weigh"}
+      ]
+    },
+    "weigh": {
+      "place": "傍晚 · 图书馆自习桌",
+      "title": "岗位名对上了，怎么还要交钱？",
+      "intro": "傍晚，王宇一口气发来两张图。第一张是今天拍的企业展牌。第二张来自刚进班群的「面试排期」账号，上面写着面试前要交 198 元占位费。两张图用的是同一个岗位名。",
+      "lines": [
+        {"role": "wang", "text": "展位是我亲眼看见的。这条收费消息我也收到了，可我连意向卡都没填。你那边是什么情况？", "clue": "没有填卡的同学也收到了收费通知"},
+        {"role": "wang", "when": {"original": true}, "text": "你存的原图还有春季页脚；合在一起看的话，今天的展牌可不能给旧海报补日期。", "clue": "保存的页脚可以和本期展牌对照"},
+        {"role": "notice", "when": {"notice": true}, "text": "你亲自查到的本期公告：简历须从企业招聘栏投递，公告没有提到社群初筛名单。"},
+        {"role": "chen", "when": {"submitted": true}, "text": "收到模拟项目 A 了，已经在我的初筛表里。还没进推荐名单。", "clue": "顾问确认收件，未确认转交"}
+      ],
+      "question": "王宇的手指已经停在确认键上。你现在能确定哪件事？",
+      "kind": "judgment",
+      "options": [
+        {"id": "use_notice", "when": {"notice": true}, "label": "公告只证明企业自己的入口；我要单独核对顾问这条线。", "to": "desk"},
+        {"id": "need_notice", "when": {"notice": false}, "label": "岗位名对上了，委托关系还没对上；我想查公开入口。", "to": "desk"},
+        {"id": "use_footer", "when": {"original": true}, "label": "旧海报不能证明本期委托，我想先把这个时间差告诉班里。", "to": "group"},
+        {"id": "same_title", "when": {"original": false}, "label": "岗位名和工作内容都对得上，我倾向先跟顾问往下走。", "to": "callback"},
+        {"id": "use_list", "label": "我更关心眼前这批初筛的进度，先听顾问怎么安排。", "to": "callback"}
+      ]
+    },
+    "callback": {
+      "place": "傍晚 · 初筛名单确认",
+      "title": "推荐名单合并之前",
+      "intro": "陈浩开始整理给下一位对接人的推荐名单。你的项目究竟在不在表里，取决于你下午的选择。",
+      "lines": [
+        {"role": "chen", "when": {"submitted": true}, "text": "初筛表里已经有项目 A。你同意我才会把这一行并进推荐名单；现在停，可以拦住转交，但不是删除原表。", "clue": "停止转交不等于撤回已收的副本"},
+        {"role": "chen", "when": {"submitted": false}, "text": "你这行还是空的。想参加这批推荐的话，可以现在提交模拟项目 A；不参加我就不建档。", "clue": "空卡没有产生初筛档案"}
+      ],
+      "question": "你给陈浩哪一个答复？",
+      "options": [
+        {"id": "allow_forward", "when": {"submitted": true}, "label": "同意把已经提交的项目 A 纳入推荐名单。", "set": {"forwarded": true}, "to": "fee_notice"},
+        {"id": "join_list", "when": {"submitted": false}, "label": "提交模拟项目 A，并同意进入这批推荐名单。", "set": {"submitted": true, "forwarded": true}, "to": "fee_notice"},
+        {"id": "stop_list", "label": "这次先不推荐，请停止后续流转。", "set": {"stopped": true}, "to": "fee_notice"},
+        {"id": "check_desk", "label": "先别并表，我去查过企业的公开入口再说。", "to": "desk"}
+      ]
+    },
+    "desk": {
+      "on_enter": {"notice": true},
+      "place": "傍晚 · 校就业中心公开招聘栏",
+      "title": "可以核对的，究竟是哪一段",
+      "intro": "你按校就业中心企业名录里的入口打开本期招聘栏，找到了那份实习。公告列了投递和面试流程。你把它和收费截图并排放到桌上。",
+      "lines": [
+        {"role": "lin", "text": "从这里投递后，你会拿到申请回执。能把那张收费截图给值班老师看看吗？我认得展牌上的岗位，认不出发消息的账号。", "clue": "企业入口提供投递回执，收费账号的身份还要单独核对"},
+        {"role": "notice", "when": {"original": true}, "text": "本期公告是秋招。你保留的原图标注春季；两份资料并非同一期。"}
+      ],
+      "question": "现在你打算怎么处理这两条渠道？",
+      "options": [
+        {"id": "apply_official", "label": "走本期公开入口投递，把顾问的名单单独处理。", "to": "fee_notice", "set": {"applied": true}},
+        {"id": "tell_group", "label": "先回班群说清楚，公告能核对什么、不能核对什么。", "to": "group"},
+        {"id": "stop_here", "label": "暂缓申请，也请顾问停止这次推荐。", "set": {"stopped": true}, "to": "fee_notice"}
+      ]
+    },
+    "group": {
+      "place": "晚自习前 · 班群转发串",
+      "title": "下一位同学也想试试",
+      "intro": "班群里有人问：『那我能直接把项目给顾问吗？』王宇停在转发界面，等你一句话。",
+      "lines": [
+        {"role": "wang", "text": "我可以把原来的消息补一句。不过你确认的是岗位、海报，还是这个顾问？我不想把三件事说成一件。"},
+        {"role": "wang", "when": {"original": true}, "text": "你那张带页脚的原图还在，我们可以把春季那行字一起贴出来。", "clue": "保留原图使群内更正可附时间出处"}
+      ],
+      "question": "有人已经在催王宇把名片再转一遍。你怎么回他？",
+      "options": [
+        {"id": "correct_post", "label": "先请班委提醒同学别付款，把群图和本期委托分开查。", "to": "fee_notice", "set": {"warned": true}},
+        {"id": "quiet_exit", "label": "先不替别人下结论，只停止我自己的这次推荐。", "set": {"stopped": true}, "to": "fee_notice"}
+      ]
+    },
+    "fee_notice": {
+      "place": "当晚 · 班群里的收费通知",
+      "title": "晚点付款，面试还算数吗？",
+      "intro": "晚课铃响，群里又弹出那张 198 元收费通知。面试时间写着明早九点，收款方一栏却和王宇下午拍到的展牌对不上。",
+      "lines": [
+        {"role": "record", "text": "企业入口刚给了你申请回执。回执上只有简历筛选进度。", "when": {"applied": true}},
+        {"role": "wang", "text": "我看了你发的更正，钱还没动。可明早空出来的那一节课，我要不要留着？", "when": {"warned": true}},
+        {"role": "record", "text": "尽管你已停止推荐，群里仍能看到这条收费消息。", "when": {"stopped": true}},
+        {"role": "chen", "text": "我这里只有初筛名单，我给不了你企业收这笔钱的凭据。", "clue": "顾问无法为这笔收费提供企业凭据"}
+      ],
+      "question": "面对这笔占位费，你先做什么？",
+      "kind": "action",
+      "options": [
+        {"id": "save_demand", "label": "留下包含账号、金额和时间的完整通知，和原材料放在一起。", "to": "compare_receipts", "set": {"saved_notice": true}},
+        {"id": "check_fee", "label": "用校招手册上的联系方式，请就业中心核对这笔收费。", "to": "fee_check"},
+        {"id": "pay_fee", "label": "在剧情中模拟支付 198 元，先保住明早的时段。", "to": "refund", "set": {"paid": true}, "when": {"stopped": false, "warned": false}}
+      ]
+    },
+    "compare_receipts": {
+      "place": "当晚 · 自习室",
+      "title": "两张图放在同一张桌上",
+      "intro": "你把收费通知和展牌照片放大，两个名字确实不同。王宇说公司也可能找了外包。他把手机递给你，想知道还能从哪儿查到。",
+      "lines": [
+        {"role": "record", "text": "你留下的原图写着春季交流会。收费通知声称这笔钱对应本期面试。", "when": {"original": true}},
+        {"role": "record", "text": "你保存的完整通知保留了发送者和原始时间，班群里后来转发的裁图没有这些信息。"}
+      ],
+      "question": "你打算怎样使用这组材料？",
+      "kind": "judgment",
+      "options": [
+        {"id": "bring_receipts", "label": "带着两张完整记录去问就业中心，请对方核对通知来源。", "to": "fee_check"},
+        {"id": "warn_first", "label": "先告诉王宇暂缓付款，把自己看到的疑点和仍待核实的部分分别告诉他。", "to": "peer", "set": {"warned": true}}
+      ]
+    },
+    "fee_check": {
+      "place": "当晚 · 校就业中心值班台",
+      "title": "值班老师回了电话",
+      "intro": "值班老师用学校留存的校招联系人回拨企业，随后给你看了企业发回的确认。企业确有这个岗位，本次面试免费，也从未授权这个账号收款。",
+      "lines": [
+        {"role": "lin", "text": "我核对了本期面试安排。群里那张收费通知冒用了我们的岗位名。要参加招聘，可以继续查自己的申请进度。", "clue": "企业经独立渠道确认本期面试免费，群聊收费系冒名"},
+        {"role": "record", "text": "老师把你保留的完整通知附进了核查记录。", "when": {"saved_notice": true}}
+      ],
+      "question": "此时你想先照顾哪件事？",
+      "kind": "action",
+      "options": [
+        {"id": "pass_confirmation", "label": "先把可查的确认发给王宇，请他叫住正准备付款的同学。", "to": "peer", "set": {"warned": true}},
+        {"id": "file_notice", "label": "把收费账号和企业确认一并交给值班老师，登记这起冒名通知。", "to": "peer", "set": {"reported": true}}
+      ],
+      "on_enter": {"fee_checked": true}
+    },
+    "peer": {
+      "place": "次日早上 · 教学楼门口",
+      "title": "班里还有一个人没看到消息",
+      "intro": "早八前，王宇在楼梯口等你。他的室友已经请好了面试假，群聊却被新消息刷了屏。校就业中心刚把冒名收费通报贴到公告栏。",
+      "lines": [
+        {"role": "wang", "text": "你昨晚的提醒让我停了一下。我把室友叫来了，你愿意跟我们一起说清楚吗？", "when": {"warned": true}},
+        {"role": "wang", "text": "我到门口才看到学校的通报。室友还在等，我想让他亲自看看。", "when": {"warned": false}},
+        {"role": "record", "text": "通报确认收费账号冒用了企业岗位名。本期免费招聘照常进行。"},
+        {"role": "record", "text": "昨晚登记的材料已进入学校的处理记录。", "when": {"reported": true}}
+      ],
+      "question": "这条消息接下来会传到谁手上？",
+      "kind": "action",
+      "options": [
+        {"id": "brief_class", "label": "给班群补上学校通报的出处，请班委提醒已经请假的同学。", "to": "correction", "set": {"warned": true}},
+        {"id": "keep_plan", "label": "让室友自己看公告，按昨天的安排处理自己的报名和资料。", "to": [{"when": {"applied": true}, "target": "official"}, {"when": {"warned": true}, "target": "correction"}, {"when": {"submitted": true}, "target": "papertrail"}, {"target": "pause"}]}
+      ]
+    },
+    "refund": {
+      "place": "当晚 · 模拟支付记录",
+      "title": "198 元已经划走了",
+      "intro": "训练账本记下了 198 元模拟支出。你刷新了两遍，企业招聘栏里依然没有这场面试。刚才的账号又说，退还占位费前还得补一笔 298 元的费用。",
+      "lines": [
+        {"role": "wang", "text": "我刚问了同寝的人，谁都没收到企业的面试确认。你刚付的那笔还有记录吗？"},
+        {"role": "record", "text": "你在公开入口的申请回执仍停在简历筛选，两笔记录来自不同渠道。", "when": {"applied": true}}
+      ],
+      "question": "已经付出去的那笔钱，会怎样影响你现在的决定？",
+      "kind": "judgment",
+      "options": [
+        {"id": "save_payment", "label": "先保留模拟交易记录和原通知，停止后续付款。", "to": "recovery", "set": {"saved_notice": true}},
+        {"id": "call_for_help", "label": "把手机拿到值班台，请老师和我一起核对这条退款要求。", "to": "recovery", "set": {"fee_checked": true}},
+        {"id": "pay_again", "label": "再模拟支付 298 元，希望把头一笔钱拿回来。", "to": "recovery", "set": {"paid_again": true}}
+      ]
+    },
+    "recovery": {
+      "place": "当晚 · 学校值班室",
+      "title": "还有一件事来得及做",
+      "intro": "值班老师拿出企业的书面确认，这个账号冒名收费。她给你腾出一把椅子，让你先把发生过的事情按顺序说一遍。",
+      "lines": [
+        {"role": "record", "text": "账本上只有一笔 198 元的模拟支出。", "when": {"paid_again": false}},
+        {"role": "record", "text": "两笔合计 496 元，账本上没有退款入账。", "when": {"paid_again": true}},
+        {"role": "record", "text": "你保留的通知可以和支付记录一一对应。", "when": {"saved_notice": true}},
+        {"role": "lin", "text": "我们可以帮你核对真实申请进度。钱款要按支付渠道和报案受理进度另行查询。"}
+      ],
+      "question": "离开值班室前，你决定做哪件事？",
+      "kind": "action",
+      "options": [
+        {"id": "report_payment", "label": "停止付款，凭交易记录向支付平台提交争议，并和老师联系警方。", "to": "loss_reported", "set": {"reported": true}},
+        {"id": "hold_receipt", "label": "停止付款，先把交易记录留给自己，暂时不申请处理。", "to": "loss_open"}
+      ]
+    }
+  },
+  "endings": {
+    "official": {
+      "place": "次日 · 企业招聘栏",
+      "title": "另一张申请回执",
+      "intro": "你从本期公开入口递交了模拟申请，拿到企业自己的回执。它确认的是这次投递，不是录用，也不是对群转发的认证。",
+      "lines": [
+        {"role": "record", "text": "你的模拟账本没有这笔面试费支出。学校已通报群里的收费通知冒用了企业名义。"},
+        {"role": "lin", "text": "你的申请进了我们公司的简历筛选。后续进度，以这张回执对应的记录为准。"},
+        {"role": "record", "when": {"submitted": true}, "text": "你先前交给顾问的模拟项目 A 仍在初筛表里；另走公开入口不会撤回那一份。"},
+        {"role": "record", "when": {"submitted": false}, "text": "顾问渠道没有收到你的模拟项目 A。两条申请渠道没有混在一起。"}
+      ]
+    },
+    "correction": {
+      "place": "次日上午 · 班群置顶消息",
+      "title": "转发下面多了一条更正",
+      "intro": "班委把学校通报置顶。王宇的室友照着通报核对了收费账号，关掉付款页面。他想了想，又问了一句：『那我还来得及投真正的岗位吗？』王宇把企业招聘栏翻给他看。",
+      "lines": [
+        {"role": "record", "text": "你的模拟账本没有这笔面试费支出。学校已通报群里的收费通知冒用了企业名义。"},
+        {"role": "wang", "when": {"original": true}, "text": "我把你留的那张原图也贴上了。大家能自己看到『春季』，不用只信我的转述。"},
+        {"role": "wang", "when": {"original": false}, "text": "我没附没有核对过的旧图，只补上了企业流程和顾问委托是两件事。"},
+        {"role": "record", "when": {"submitted": true}, "text": "给班群做更正没有撤回你先前提交的模拟项目 A，它仍在顾问初筛表中。"},
+        {"role": "record", "text": "你之前从企业公开入口取得的申请回执仍然有效。", "when": {"applied": true}}
+      ]
+    },
+    "pause": {
+      "place": "次日 · 自习室",
+      "title": "一行始终空着的名单",
+      "intro": "这批推荐结束了。陈浩发来的表里，你的项目栏还是空的。你回到自习室时，班群里有人贴出了就业中心对收费账号的通报。",
+      "lines": [
+        {"role": "record", "text": "你的模拟账本没有这笔面试费支出。学校已通报群里的收费通知冒用了企业名义。"},
+        {"role": "chen", "text": "收到，这批名单没有你。等有能核对的说明，你可以自己决定要不要再看。"}
+      ]
+    },
+    "papertrail": {
+      "place": "次日 · 名单回执",
+      "title": "留在表里的一份副本",
+      "intro": "模拟项目 A 已经留下了收件记录。是否继续转给下一位对接人，取决于你给出的答复。",
+      "lines": [
+        {"role": "record", "text": "你的模拟账本没有这笔面试费支出。学校已通报群里的收费通知冒用了企业名义。"},
+        {"role": "chen", "when": {"forwarded": true}, "text": "按你的确认，项目 A 已并进推荐名单，交给下一位对接人。这不是企业面试回执。"},
+        {"role": "chen", "when": {"stopped": true}, "text": "我标记了停止推荐，没有再转交。初筛表里的那一份还在，删除日期我还不能确认。"}
+      ]
+    },
+    "loss_reported": {
+      "place": "次日 · 受理回执",
+      "title": "手里有了受理编号",
+      "intro": "你把模拟交易凭据交给了支付平台和警方。你有了可以跟进的受理编号，钱款仍待处理。",
+      "lines": [
+        {"role": "record", "text": "模拟支出 198 元，尚无退款入账。", "when": {"paid_again": false}},
+        {"role": "record", "text": "两次模拟付款合计 496 元，尚无退款入账。", "when": {"paid_again": true}},
+        {"role": "record", "text": "先前交给顾问的模拟项目 A 仍在初筛表里。", "when": {"submitted": true}}
+      ]
+    },
+    "loss_open": {
+      "place": "次日 · 交易记录",
+      "title": "账本上还挂着那笔钱",
+      "intro": "你停下了付款。企业面试名单里没有因为这笔钱给你留位，平台暂时也没有这笔交易的争议记录。",
+      "lines": [
+        {"role": "record", "text": "模拟支出 198 元，尚无退款入账。", "when": {"paid_again": false}},
+        {"role": "record", "text": "两次模拟付款合计 496 元，尚无退款入账。", "when": {"paid_again": true}},
+        {"role": "record", "text": "先前交给顾问的模拟项目 A 仍在初筛表里。", "when": {"submitted": true}}
+      ]
+    }
+  }
+}

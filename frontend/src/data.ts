@@ -27,13 +27,13 @@ export interface RecordItem {id:string; token:string; created:string; closed:boo
 export interface StoryOption {id:string; label:string}
 export interface StoryLine {role:Role|'notice'|'record'; text:string; clue?:string}
 export interface StoryScreen {id:string; kind:'action'|'judgment'|'ending'; title:string; place:string; intro:string; lines:StoryLine[]; question:string; options:StoryOption[]}
-export type StoryState = Record<'original'|'notice'|'submitted'|'stopped'|'forwarded',boolean>
-export const stateLabels:Record<keyof StoryState,string>={original:'完整原图已保存',notice:'已查本期公告',submitted:'模拟项目 A 已提交给顾问',stopped:'已停止推荐',forwarded:'已进入推荐名单'}
+export type StoryState = Record<'original'|'notice'|'submitted'|'stopped'|'forwarded',boolean> & Partial<Record<'applied'|'warned'|'saved_notice'|'fee_checked'|'paid'|'paid_again'|'reported',boolean>>
+export const stateLabels:Record<keyof StoryState,string>={original:'完整原图已保存',notice:'已查本期公告',submitted:'模拟项目 A 已提交给顾问',stopped:'已停止推荐',forwarded:'已进入推荐名单',applied:'已从企业入口投递',warned:'已提醒同学',saved_notice:'已保留收费材料',fee_checked:'已通过独立渠道核实收费',paid:'已模拟支付 198 元',paid_again:'已追加模拟支付 298 元',reported:'已登记处理'}
 export const speakerNames = {wang:'王宇', chen:'陈浩', lin:'林悦', notice:'公开资料', record:'资料记录'}
 export interface StoryStep {id:number; seq:number; seen:StoryScreen; picked:StoryOption & {kind:'action'|'judgment'}; before:StoryState; after:StoryState; created:string}
 export interface Rule {key:string; label:string; max:number; high:string; mid:string; low:string}
 export interface ScoreReport {rubric:string; total:number; created:string; suggestion:string; dimensions:{key:string; label:string; max:number; score:number; reason:string; citations:{id:number; seq:number; label:string}[]}[]}
-export interface StorySession {mode:'story'; id:string; created:string; title:string; version:string; revision:number; closed:boolean; screen:StoryScreen; history:StoryStep[]; state:StoryState; rubric:Rule[]; score_status:'playing'|'pending'|'scoring'|'failed'|'ready'; score_error:string|null; report:ScoreReport|null}
+export interface StorySession {mode:'story'; id:string; created:string; title:string; version:string; revision:number; closed:boolean; screen:StoryScreen; history:StoryStep[]; state:StoryState; rubric:Rule[]; score_status:'playing'|'pending'|'scoring'|'failed'|'ready'; score_error:string|null; score_retry_at?:number|null; report:ScoreReport|null}
 export const dateText = (raw:string) => new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(raw))
 export const timeText = (raw:string) => new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(raw))
 export function privateText(value:string) {

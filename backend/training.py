@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from .db import Ending, Message, Receipt, RegistrationConfirmation, RegistrationEntry, Review, StoryEvent, Trace, Training, evidence_rows, uid, writer
 from .diagnostics import ModelJSONError, Rule, RuleRejected, log_consultant_outcome, log_turn_failure
-from .model import ModelUnavailable
+from .model import MODEL_WAIT_SECONDS, MODEL_WORK_SECONDS, ModelUnavailable
 from .policy import (ASKS, CONSULTANT_FACTS, CONSULTANT_FALLBACK, CONSULTANT_PUBLIC_REPLIES, DISCLOSURE_KINDS,
                      K04_BY_ROLE, REGISTRATION_ACTIONS, WHY, RenderedConsultantReply, Reply, WangAnalysis,
                      check_generated, permission, registration_turn, requested_facts, supported_actions,
@@ -17,7 +17,7 @@ from .registration import CHAT_STATUSES, FIELDS, LEGACY_TRACE_KIND, OPTIONS, app
 from .review import RUBRIC, make_review, message_dict, saved_review
 
 
-TURN_MODEL_BUDGET = 150  # The browser allows 165 seconds, including saving and the final snapshot.
+TURN_MODEL_BUDGET = MODEL_WORK_SECONDS
 CONSULTANT_REPAIR_SECONDS = 8
 
 
@@ -105,7 +105,7 @@ def reserve(factory, sid, request_id, role, text, configured, classroom=None):
         if classroom is not None:
             classroom.reserve_turn(db, sid)
         attempt = uid()
-        s.locked_by, s.lock_until = attempt, int(time.time()) + 200
+        s.locked_by, s.lock_until = attempt, int(time.time()) + MODEL_WAIT_SECONDS
         if r:
             r.attempt, r.status = attempt, 'working'
         else:

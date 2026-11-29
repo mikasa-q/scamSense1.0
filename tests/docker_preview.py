@@ -75,7 +75,7 @@ def verify(image):
             path = '/api/sessions/' + session['id']
             token = session['token']
             snapshot = request_json(base + path, token=token)
-            for option in ('meet_chen', 'send_card', 'same_title', 'stop_list'):
+            for option in ('meet_chen', 'send_card', 'same_title', 'stop_list','check_fee','file_notice','keep_plan'):
                 choice = dict(request_id=str(uuid4()), revision=snapshot['revision'], node_id=snapshot['screen']['id'], option_id=option)
                 snapshot = request_json(base + path + '/choices', method='POST', token=token, body=choice)
             assert snapshot['closed'] and snapshot['screen']['id'] == 'papertrail'

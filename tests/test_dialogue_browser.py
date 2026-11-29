@@ -351,23 +351,32 @@ def test_missing_terminal_sse_frame_recovers_committed_reply(ui):
     expect(p.locator('.message.highlight p')).to_have_text(REPLY)
 
 
-def test_refresh_after_failed_turn_retries_same_receipt(ui, monkeypatch):
+@pytest.mark.parametrize('malformed_stream', [False, True], ids=['provider-timeout', 'truncated-stream'])
+def test_refresh_after_failed_turn_retries_same_receipt(ui, monkeypatch, malformed_stream):
     from playwright.sync_api import expect
     p = ui.page
     original = CompatibleModel.reply
     async def timeout(*args):
         raise TimeoutError()
-    monkeypatch.setattr(CompatibleModel, 'reply', timeout)
+    if malformed_stream:
+        p.route('**/turns', lambda r: r.fulfill(content_type='text/event-stream', body='event: done\ndata: {"sess\n\n'), times=1)
+    else:
+        monkeypatch.setattr(CompatibleModel, 'reply', timeout)
+    p.clock.install()
     p.locator('#message').fill(QUESTION)
     with p.expect_request('**/turns') as failed:
         p.get_by_role('button', name='发送', exact=True).click()
-    expect(p.get_by_role('alert')).to_contain_text('可原样重试')
-    expect(p.locator('.message')).to_have_count(0)
+    expect(p.locator('.model-spinner')).to_be_visible()
+    expect(p.get_by_role('alert')).to_have_count(0)
     p.reload(); expect(p.locator('#message')).to_have_value(QUESTION)
-    expect(p.get_by_role('alert')).to_contain_text('重试')
+    expect(p.locator('#message')).to_be_disabled()
+    p.clock.fast_forward(115_000)
+    expect(p.get_by_role('button',name='重试发送')).to_have_count(0)
+    p.clock.fast_forward(5_100)
+    expect(p.get_by_role('alert')).to_contain_text('两分钟')
     monkeypatch.setattr(CompatibleModel, 'reply', original)
     with p.expect_request('**/turns') as retry:
-        p.get_by_role('button', name='发送', exact=True).click()
+        p.get_by_role('button', name='重试发送', exact=True).click()
     expect(p.locator('.message.assistant p')).to_have_text(REPLY)
     assert retry.value.post_data_json['request_id'] == failed.value.post_data_json['request_id']
     sid = retry.value.url.split('/sessions/')[1].split('/')[0]

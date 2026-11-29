@@ -13,7 +13,7 @@ from alembic import command
 from alembic.config import Config
 
 from backend import training
-from backend.db import ROOT, Message, Receipt
+from backend.db import ROOT, Message, Receipt, Training
 from backend.main import create_app
 from test_story import ProbeModel, ROUTES
 
@@ -111,6 +111,15 @@ def test_home_resumes_dialogue_while_the_story_keeps_its_own_progress(ui):
     expect(p).to_have_url(story_url)
     p.reload()
     expect(p.locator('.trail')).to_have_count(1)
+    p.goto(ui.url+'/#/story')
+    p.get_by_role('button',name='另开新剧情').click()
+    expect(p.locator('[data-option=ask_wang]')).to_be_visible()
+    assert p.url!=story_url
+    expect(p.locator('.trail')).to_have_count(0)
+    p.goto(ui.url+'/#/archive')
+    p.locator('.archive-row').filter(has_text='相册里还有一张原图').click()
+    expect(p).to_have_url(story_url)
+    expect(p.locator('.trail')).to_have_count(1)
 
 
 def walk(p,route):
@@ -174,7 +183,7 @@ def test_double_click_stale_tab_and_lost_response_commit_one_choice(ui):
 
 def test_ending_visible_during_score_refresh_then_retry_failed_score(ui):
     from playwright.sync_api import expect
-    p=ui.page;ui.model.release.clear()
+    p=ui.page;ui.model.release.clear();p.clock.install()
     def invalid(report):report['dimensions'][0]['score']=999
     ui.model.alter=invalid
     enter(p);walk(p,ROUTES['papertrail'])
@@ -184,8 +193,15 @@ def test_ending_visible_during_score_refresh_then_retry_failed_score(ui):
         p.reload();expect(p.get_by_role('heading',name='正在按选择轨迹评分')).to_be_visible()
         expect(p.locator('.outcome')).to_contain_text('初筛表里的那一份还在')
     finally:ui.model.release.set()
+    expect(p.locator('.model-spinner')).to_be_visible()
+    expect(p.get_by_role('button',name='重试评分')).to_have_count(0)
+    p.reload();expect(p.locator('.model-spinner')).to_be_visible()
+    p.clock.fast_forward(115_000)
+    expect(p.get_by_role('button',name='重试评分')).to_have_count(0)
+    with ui.factory.begin() as db:
+        db.get(Training,p.url.split('/story/')[-1]).lock_until=1
+    p.clock.fast_forward(5_200)
     expect(p.get_by_role('button',name='重试评分')).to_be_visible()
-    p.reload();expect(p.get_by_role('button',name='重试评分')).to_be_visible()
     assert len(ui.model.calls)==1
     ui.model.alter=None;p.get_by_role('button',name='重试评分').click()
     expect(p.locator('.score-row')).to_have_count(4)
@@ -220,12 +236,15 @@ def test_public_and_invited_private_records_and_class_budget(ui,request):
 
 def test_scoring_after_reopening_a_terminal_tab_with_suspended_animation_frames(ui):
     from playwright.sync_api import expect
-    p=ui.page;enter(p)
+    p=ui.page;enter(p);p.clock.install()
     p.route('**/score',lambda route:route.abort('failed'),times=1)
-    walk(p,ROUTES['pause']);expect(p.get_by_role('alert')).to_be_visible()
+    walk(p,ROUTES['pause']);expect(p.locator('.model-spinner')).to_be_visible()
+    expect(p.get_by_role('alert')).to_have_count(0)
     assert not ui.model.calls
     p.add_init_script('window.requestAnimationFrame = () => 0')
     p.reload();expect(p.locator('.outcome')).to_contain_text('一行始终空着的名单')
+    p.clock.fast_forward(120_001)
+    p.get_by_role('button',name='重试评分').dispatch_event('click')
     expect(p.locator('.score-row')).to_have_count(4)
     assert len(ui.model.calls)==1
 
