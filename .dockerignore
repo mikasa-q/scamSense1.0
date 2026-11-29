@@ -14,6 +14,7 @@
 !frontend/vite.config.ts
 !frontend/public/fieldnote.html
 !frontend/public/pixel/*.png
+!frontend/public/story-art/*.webp
 !frontend/public/pixel/*.woff2
 !frontend/public/pixel/*.css
 !frontend/public/pixel/OFL.txt

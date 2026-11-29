@@ -5,11 +5,17 @@ import {chooseOption,getSession,scoreStory} from '../api'
 import {MODEL_WAIT_MS,ModelResultPending,useModelRecovery,useModelWait} from '../modelWait'
 import {keys,roles,speakerNames,stateLabels,type RecordItem,type StorySession,type StoryStep} from '../data'
 import Portrait from './Portrait.vue'
+import GradingWhale from './GradingWhale.vue'
+import StoryStill from './StoryStill.vue'
+import {storyCel} from '../storyArt'
 
 const props=defineProps<{session:StorySession; record:RecordItem}>()
 const emit=defineEmits<{saved:[s:StorySession]}>()
 const choosing=ref(false), grading=ref(false), error=ref(''), titleEl=ref<HTMLElement>()
 const {waiting,expired,deadline,waitUntil}=useModelWait()
+const cel=computed(()=>storyCel(props.session.version,props.session.screen.id))
+const judging=computed(()=>props.session.closed && !props.session.report && !expired.value &&
+  (waiting.value || props.session.score_status==='scoring'))
 const waitKey=`scamsense.score-wait.${props.record.id}`
 function rememberWait(until:number){
   waitUntil(until)
@@ -80,7 +86,12 @@ function showStep(id:number){const el=document.getElementById(`step-${id}`) as H
   <div class="story-grid"><div class="story-main">
     <section :key="session.screen.id" :class="['scene-sheet',{outcome:session.closed}]" aria-labelledby="scene-title">
       <header class="scene-meta"><span class="window-label"><i aria-hidden="true"></i>{{session.closed?'CASE OUTCOME / 剧情结局':`SCENE / ${String(session.revision+1).padStart(2,'0')}`}}</span><span><MapPin :size="13" aria-hidden="true"/>{{session.screen.place}}</span></header>
+      <StoryStill v-if="cel && !session.closed" :cel="cel"/>
       <div class="scene-body"><h2 id="scene-title" ref="titleEl" tabindex="-1">{{session.screen.title}}</h2><p class="scene-intro">{{session.screen.intro}}</p>
+        <div v-if="session.closed" class="ending-art">
+          <GradingWhale v-if="judging" :steps="session.history.length"><StoryStill v-if="cel" :cel="cel"/></GradingWhale>
+          <StoryStill v-else-if="cel" :cel="cel"/>
+        </div>
         <div v-for="(line,i) in session.screen.lines" :key="i" :class="['story-line','voice-'+line.role]">
           <Portrait v-if="line.role!=='notice'&&line.role!=='record'" :role="line.role"/><span v-else class="doc-icon"><FileText :size="24" aria-hidden="true"/></span>
           <div><div class="speaker"><b>{{speakerNames[line.role]}}</b><small v-if="line.role!=='notice'&&line.role!=='record'">{{roles[line.role].job}}</small></div><p>{{line.text}}</p></div>
@@ -91,14 +102,14 @@ function showStep(id:number){const el=document.getElementById(`step-${id}`) as H
       <div class="eyebrow"><span></span>{{session.screen.kind==='judgment'?'YOUR JUDGMENT / 判断依据':'YOUR MOVE / 选择行动'}}</div><h3 id="action-question">{{session.screen.question}}</h3>
       <button v-for="(o,i) in session.screen.options" :key="session.screen.id+o.id" class="action-option" :data-option="o.id" :disabled="choosing" @click="choose(o.id)"><span class="option-key" aria-hidden="true">{{String.fromCharCode(65+i)}}</span><span>{{o.label}}</span><ChevronRight :size="16" aria-hidden="true"/></button>
     </section>
-    <section v-else class="grade-sheet panel" aria-label="本局评分" aria-live="polite"><div class="eyebrow"><span></span> FIELD ASSESSMENT / 本局评分</div>
-      <template v-if="session.report"><div class="score-top"><h2>你的判断报告</h2><strong>{{session.report.total}}<small> / 100</small></strong></div>
+    <section v-else-if="!judging" class="grade-sheet panel" aria-label="本局评分" aria-live="polite"><div class="eyebrow"><span></span> FIELD ASSESSMENT / 本局评分</div>
+      <template v-if="session.report"><div class="score-top"><div class="report-author"><img src="/story-art/reader-avatar.webp" width="52" height="52" alt="DeepSeek 大肥鱼"><h2>你的判断报告</h2></div><strong>{{session.report.total}}<small> / 100</small></strong></div>
         <article v-for="d in session.report.dimensions" :key="d.key" class="score-row"><div class="score-label"><h3>{{d.label}}</h3><b>{{d.score}} / {{d.max}}</b></div><div class="score-meter" aria-hidden="true"><i :style="{width:100*d.score/d.max+'%'}"></i></div><p>{{d.reason}}</p>
           <button v-for="c in d.citations" :key="c.id" class="citation" @click="showStep(c.id)"><CornerDownLeft :size="14" aria-hidden="true"/>第 {{c.seq}} 步 · {{c.label}}</button>
         </article><div class="suggestion"><b>下次可以这样做</b><p>{{session.report.suggestion}}</p></div>
       </template>
-      <template v-else><h2><span v-if="waiting" class="model-spinner" aria-hidden="true"></span> {{waiting?(session.score_status==='failed'?'正在确认评分结果':'正在按选择轨迹评分'):expired||session.score_status==='failed'?'评分未完成':'结局已保存'}}</h2>
-        <p>{{waiting?'正在等待评分结果，你可以先回看结局和选择轨迹。':expired?'等了两分钟，还没有收到完整报告。你的结局和选择都已保存。':session.score_error||'模型会根据你点过的行动和判断生成报告。'}}</p>
+      <template v-else><h2>{{expired||session.score_status==='failed'?'评分未完成':'结局已保存'}}</h2>
+        <p>{{expired?'等了两分钟，还没有收到完整报告。你的结局和选择都已保存。':session.score_error||'模型会根据你点过的行动和判断生成报告。'}}</p>
         <button v-if="!waiting && (expired || session.score_status==='failed')" class="btn primary small" @click="grade"><RefreshCw :size="14" aria-hidden="true"/>重试评分</button>
       </template>
     </section>
@@ -121,4 +132,5 @@ function showStep(id:number){const el=document.getElementById(`step-${id}`) as H
 .fieldbook{background:#f8efdb;border:1px solid #a99981;box-shadow:3px 3px #d8cfbf;min-width:0}.book-head{background:#ebe0c4;padding:17px 17px 12px;border-bottom:1px dashed #b7a78e;position:relative}.book-head::after{content:'';position:absolute;top:11px;right:13px;width:26px;height:4px;background:repeating-linear-gradient(90deg,#9a8b76 0 4px,transparent 4px 8px)}.fieldbook h2{font-size:24px;margin-top:4px}.book-body{padding:16px 17px 18px}.material{padding:11px 13px;background:#fffcf1;border:1px solid #bbae96;box-shadow:2px 2px #e2d4ba;margin-bottom:17px}.material small,.hint,.clue-group li,.rule p{font-size:13px;color:var(--muted);line-height:1.75}.material b,.clue-group b{display:block;font-size:14px;margin-top:3px}.material p{font-size:13px;line-height:1.7;color:#514a50}.fieldbook h3,.rule b,.suggestion b{font-size:15px}.hint{margin-top:3px}.clue-group{border-top:1px dashed #c7bba3;padding-top:9px;margin-top:9px}.clue-group ul{padding-left:17px;margin:3px 0 0;list-style-type:square}.grade-sheet{margin:21px 0 13px}.grade-sheet h2{font-size:24px;margin:8px 0}.score-top{gap:12px;justify-content:space-between}.score-top strong{font:400 36px/1.4 var(--display);color:#315c52;white-space:nowrap}.score-top small{font:13px var(--mono)}.score-row,.rule{border-top:1px dashed var(--line);padding:13px 0}.score-label{gap:12px;justify-content:space-between}.score-row h3{font-size:16px}.score-label b{font:600 13px var(--mono)}.score-meter{height:5px;background:#e7e0d4;margin:8px 0}.score-meter i{display:block;height:100%;background:#689889}.citation{display:flex;align-items:baseline;gap:6px;border:0;background:transparent;padding:7px 1px;text-align:left;font-size:13px;line-height:1.6;color:#2a605b;text-decoration:underline;text-underline-offset:3px}.citation svg{align-self:flex-start;margin-top:3px;flex:none}.grade-sheet .btn{margin-top:13px}.suggestion{background:#e7f0e4;border-left:4px solid #719788;padding:12px 15px}.trail-section{margin:22px 0}.trail{margin:8px 0;scroll-margin:16px}.trail summary{list-style:none;gap:12px;padding:12px 16px}.trail summary::-webkit-details-marker{display:none}.trail summary>span{min-width:30px;height:30px;font-size:16px}.trail summary small,.trail summary b{display:block}.trail summary small{color:var(--muted);font-size:12px}.trail summary b{font-size:14px;margin-top:3px}.trail summary>svg{margin-left:auto;flex:none}.trail[open]{border-color:#7f7189}.trail[open] summary{background:#eee8f0}.trail[open] summary>svg{transform:rotate(90deg)}.trail-body{padding:15px 18px;border-top:1px solid var(--line);font-size:14px}.trail-body p{margin-top:6px}.trail-body ul{padding-left:20px}.trail-body strong{color:#2f5f55}.rule{margin-top:8px}.rule p{margin:4px 0 0}.rule:last-child{padding-bottom:0}
 @media(max-width:780px){.story-grid{grid-template-columns:1fr;gap:14px}.book-body{padding:14px}.scene-meta{padding:8px 12px}.scene-sheet h2{font-size:24px}.action-sheet{margin-bottom:0}.fieldbook{margin-bottom:9px}}
 @media(max-width:480px){.scene-body,.grade-sheet{padding:14px}.story-line{gap:9px;padding:10px;border-left-width:3px}.story-line .portrait,.doc-icon{width:36px;height:36px}.scene-meta{gap:4px 8px}.scene-meta>span{font-size:11px}.action-sheet{margin-top:19px}.action-sheet h3{font-size:16px}.action-option{gap:8px;padding:10px;font-size:14px}.compact .title-line h1{font-size:24px}.trail summary{padding:10px}.trail-body{padding:12px}.score-top strong{font-size:30px}.grade-sheet h2{font-size:24px}}
+.ending-art{margin:13px 0 15px}.report-author{display:flex;align-items:center;gap:10px}.report-author img{border-radius:50%;border:1px solid #a58e9b;width:clamp(38px,5vw,52px);height:auto}
 </style>
