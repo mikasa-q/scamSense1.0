@@ -1,4 +1,4 @@
-"""Render the story's campus stills and marking illustration with Pillow."""
+"""Render the campus stills and crop the report avatar from the supplied character artwork."""
 
 from functools import cache
 from math import cos, sin
@@ -7,11 +7,11 @@ from random import Random
 
 from PIL import Image, ImageColor, ImageDraw, ImageOps
 
-from campus_backdrop import H, W, Painting, book_spread, campus, curve, desk_items, foreground, lamp, mix, sky
-from draw_grader import reader
+from campus_backdrop import H, W, Painting, book_spread, campus, curve, desk_items, lamp, mix, sky
 from story_cast import contact_sprite
 
 OUT = Path(__file__).resolve().parents[1] / "public" / "story-art"
+READER_SOURCE = OUT / "deepseek-reader.jpg"
 STORY_HEIGHT = 280
 N = Image.Resampling.NEAREST
 
@@ -603,13 +603,6 @@ def morning_gate():
     return p
 
 
-def grading():
-    p = canvas(1948)
-    for layer in (sky, campus, foreground, lamp, desk_items, book_spread, reader):
-        layer(p)
-    return p
-
-
 def render():
     OUT.mkdir(parents=True, exist_ok=True)
     scenes = {
@@ -624,16 +617,13 @@ def render():
         "night": message_desk,
         "evidence": lambda: message_desk(True),
         "gate": morning_gate,
-        "reader": grading,
     }
     for key, draw in scenes.items():
-        painting = draw().im
-        if key != "reader":
-            painting = painting.crop((0, 0, W, STORY_HEIGHT))
-        else:
-            face = painting.crop((440, 13, 634, 207)).resize((112, 112), Image.Resampling.LANCZOS)
-            face.save(OUT / "reader-avatar.webp", lossless=True, method=6)
+        painting = draw().im.crop((0, 0, W, STORY_HEIGHT))
         painting.save(OUT / f"{key}.webp", lossless=True, method=6)
+    with Image.open(READER_SOURCE) as reader:
+        face = reader.crop((119, 62, 407, 350)).resize((160, 160), Image.Resampling.LANCZOS)
+        face.save(OUT / "deepseek-reader-avatar.webp", lossless=True, method=6)
 
 
 if __name__ == "__main__":

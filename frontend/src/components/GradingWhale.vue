@@ -18,21 +18,23 @@ defineExpose({focusStatus})
       </div>
       <p>正在翻看你这局的 <strong>{{ steps }}</strong> 次选择。</p>
     </figcaption>
-    <img v-if="!missing" src="/story-art/reader.webp" width="768" height="352" fetchpriority="high" alt="蓝发少女头戴白色荷叶边发箍，鳍形耳饰旁系着蓝蝴蝶结。她在图书馆的落日窗前执笔批注手记。" @error="missing=true">
+    <img v-if="!missing" src="/story-art/deepseek-reader.jpg" width="550" height="977" fetchpriority="high"
+         alt="大肥鱼是一位挥手的蓝发少女，戴着白色荷叶边发箍，身穿深蓝色连衣裙，身后露出蓝色鱼尾。" @error="missing=true">
   </figure>
   <slot v-if="missing" />
 </template>
 <style scoped>
-.grading-whale{margin:0;background:#2d2b41;border-block:2px solid #44364b;color:#fff2da}
-.grading-whale figcaption{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:5px 16px;padding:12px var(--scene-gutter,20px) 13px;background:linear-gradient(106deg,#282c46,#44354c 75%,#533d4a);border-bottom:2px solid #d9a678}
-.whale-voice{padding-left:12px;border-left:3px solid #f7bd83}
-.whale-voice small{display:flex;align-items:center;gap:6px;color:#efc89f;font:500 11px/1.4 var(--body);letter-spacing:.6px}
+.grading-whale{display:flex;align-items:center;justify-content:space-evenly;gap:12px;margin:0;padding:12px clamp(10px,3vw,32px);background:linear-gradient(100deg,#eff1f9,#fdfdfd 66%);border-block:1px solid #c6cada;color:#303951}
+.grading-whale figcaption{min-width:0}
+.whale-voice{padding-left:12px;border-left:3px solid #7287ae}
+.whale-voice small{display:block;color:#526487;font:600 12px/1.4 var(--body)}
 .whale-voice small span{font-family:var(--mono);letter-spacing:1px}
-.whale-bubble{scroll-margin-block:16px;margin:3px 0 0;font:700 clamp(19px,2vw,26px)/1.35 var(--body);letter-spacing:.03em;color:#fff5e5}
-.model-spinner{display:inline-block;width:.62em;height:.62em;margin-left:.55em;vertical-align:.05em;border:2px solid #8c7689;border-top-color:#ffe0ad;border-radius:50%;animation:none}
-.grading-whale figcaption p{margin:0 0 2px;color:#e8d7ce;font:400 14px/1.5 var(--body)}.grading-whale figcaption strong{color:#fff1cf;font-family:var(--mono)}
-.grading-whale img{display:block;width:100%;height:auto;aspect-ratio:24/11;image-rendering:auto}.no-art figcaption{border-bottom:0}
-@media(min-width:1100px){.grading-whale img{image-rendering:pixelated}}
-@media(max-width:520px){.grading-whale figcaption{align-items:flex-start;flex-direction:column;gap:4px;padding-block:9px}.whale-voice{padding-left:9px}.whale-voice small{font-size:10px}.grading-whale figcaption p{padding-left:12px;margin:0;font-size:12px}}
+.whale-bubble{scroll-margin-block:16px;margin:4px 0 0;font:700 clamp(18px,2vw,26px)/1.4 var(--body);color:#303951}
+.model-spinner{display:inline-block;width:.62em;height:.62em;margin-left:.4em;vertical-align:.05em;border:2px solid #cbd2df;border-top-color:#526b99;border-radius:50%;animation:none}
+.grading-whale figcaption p{margin:10px 0 0 15px;color:#515e73;font:400 14px/1.6 var(--body)}
+.grading-whale figcaption strong{font-family:var(--mono)}
+.grading-whale img{display:block;flex:none;width:clamp(90px,22vw,152px);height:auto;object-fit:contain;image-rendering:auto}
+.grading-whale.no-art{justify-content:flex-start;padding-block:16px}
+@media(max-width:520px){.grading-whale{gap:8px}.whale-voice{padding-left:8px}.grading-whale figcaption p{margin-left:11px;font-size:12px}}
 @media(prefers-reduced-motion:no-preference){.model-spinner{animation:whale-thinks 1.15s linear infinite}@keyframes whale-thinks{to{transform:rotate(360deg)}}}
 </style>
