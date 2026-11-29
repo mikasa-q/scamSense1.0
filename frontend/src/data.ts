@@ -21,8 +21,10 @@ export interface Registration {items:FieldItem[]; submitted:FieldKey[]; declined
 export const submittedLabels = (r:Registration) => r.items.filter(i=>r.submitted.includes(i.key)).map(i=>i.label).join('、') || '无'
 export type Choice = 'verify'|'leave'|'continue'|'necessary_only'
 export interface EndForm {kind:'early'|'decision'; choice?:Choice; reason?:string; cited?:number[]}
-export interface Report {rubric:string; total:number|null; dimensions:Dimension[]; disclosures:RefQuote[]; ending:{kind:'early'|'decision'; choice:Choice|null; label:string; reason:string; cited:number[]; created:string}; registration?:Registration & {references:RefQuote[]}}
-export interface Session {mode?:'legacy'; id:string; created:string; stage:number; closed:boolean; busy:boolean; registered:boolean; registration:Registration; messages:Msg[]; review:Report|null}
+export interface DialogueBulletin {id:string; source:string; title:string; text:string}
+export interface DialogueCaseProgress {chapter:string; hint:string; ready:boolean; timeline:DialogueBulletin[]}
+export interface Report {rubric:string; total:number|null; dimensions:Dimension[]; disclosures:RefQuote[]; ending:{kind:'early'|'decision'; choice:Choice|null; label:string; reason:string; cited:number[]; created:string}; registration?:Registration & {references:RefQuote[]}; case_progress?:DialogueCaseProgress}
+export interface Session {mode?:'legacy'; id:string; created:string; stage:number; closed:boolean; busy:boolean; registered:boolean; registration:Registration; messages:Msg[]; review:Report|null; case_progress?:DialogueCaseProgress|null}
 export interface RecordItem {id:string; token:string; created:string; closed:boolean; count:number; stage:number; mode?:'story'|'legacy'; title?:string; lastScene?:string}
 export interface StoryOption {id:string; label:string}
 export interface StoryLine {role:Role|'notice'|'record'; text:string; clue?:string}

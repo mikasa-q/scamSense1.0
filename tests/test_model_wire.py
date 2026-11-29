@@ -12,7 +12,7 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from backend.db import ROOT
 from backend.main import create_app
-from backend.model import LIN_AUDIT, CHEN_AUDIT, CHEN_GENERATE, CHEN_INTERPRET, GENERATE, INTERPRET, K05_ACTIONS, K05_AUDIT, K05_INTERPRET, WANG_GENERATE, CompatibleModel
+from backend.model import CASE_READING, CASE_REPLY, LIN_AUDIT, CHEN_AUDIT, CHEN_GENERATE, CHEN_INTERPRET, GENERATE, INTERPRET, K05_ACTIONS, K05_AUDIT, K05_INTERPRET, WANG_GENERATE, CompatibleModel
 from backend.policy import Action, CONSULTANT_FALLBACK, CONSULTANT_PUBLIC_REPLIES, FACTS, FOCI, Reply, k05_parts, permission, validate_reply
 
 QUESTION = '这机会你亲自问过招聘方吗？'
@@ -45,6 +45,15 @@ CHEN_GAP = '我目前拿不出能独立核对这条转发的招聘编号或官�
 OWN_JUDGMENT = '没有可对照的公告，我就不能仅凭这条转发认定招聘是真的。'
 VAGUE_ASK = '只说平时用什么方式联系，能让我独立核对吗？'
 VAGUE_REPLY = '我们一般用邮箱联系。'
+CASE_QUESTIONS = {
+    'case_follow': '这份排期后面有什么动静？',
+    'case_fee': '群里发的面试通知，究竟要收多少钱？',
+    'case_check': '请联系校就业中心，用学校名录里的电话核实这笔钱是谁收的。',
+    'case_warn': '请提醒还没付款的同学先停一下。',
+    'case_save': '请帮室友把原始通知和交易凭据留一份。',
+    'case_stop': '劝已经付过钱的室友别再交第二笔了。',
+    'case_report': '陪他到值班台提交交易争议，再联系警方。',
+}
 
 def registration_action(kind, quote, **fields):
     return dict(kind=kind, focus='none', source='own', quote=quote, **fields)
@@ -53,6 +62,8 @@ def friend_inquiry(quote, inquiry):
     return dict(kind='verify_friend', focus='K05', source='own', quote=quote, inquiry=inquiry)
 
 TURNS = {
+    **{text: ([registration_action(kind, text)], '我去看看这件事。', [], ('other',))
+       for kind, text in CASE_QUESTIONS.items()},
     WANG_STARTER: ([friend_inquiry(WANG_STARTER, 'forward_source')], SOURCE_REPLY, [], ('origin',)),
     LIN_STARTER: ([('verify_official','K04')], LIN_ROUTE, [], ()),
     CHEN_STARTER: ([('ask_employer','K01')], AUTH_REPLY, [{'focus':'K01','quote':AUTH_REPLY}], ()),
@@ -96,8 +107,12 @@ def wire_fixture(api_root='/v1'):
                 result = {'actions':[p if isinstance(p, dict) else {'kind':p[0],'focus':p[1],'quote':msg,'source':'own'} for p in pairs]}
                 if system == K05_INTERPRET and msg in (SOURCE_REMARK, SOURCE_QUESTION, HELLO):
                     result['discussing_source'] = msg == SOURCE_REMARK
-            elif system in (GENERATE, WANG_GENERATE, CHEN_GENERATE):
+            elif system in (GENERATE, WANG_GENERATE, CHEN_GENERATE, CASE_REPLY):
                 result = {'body':reply}
+            elif system == CASE_READING:
+                result = {'safe_reply': True, 'actions': [
+                    dict(kind=p['kind'], quote=p['quote']) for p in pairs if isinstance(p, dict) and p['kind'].startswith('case_')
+                ]}
             elif system in (LIN_AUDIT, K05_AUDIT, CHEN_AUDIT):
                 k04 = {LIN_STARTER:'k04_interview_route', LIN_ASK:'k04_interview_route', CHEN_ASK:'k04_missing_reference'}.get(msg, 'none')
                 result = {'safe':True,'k04':k04,'supported':list(range(len(data['candidates']))),'disclosures':disclosures,'registration_quote':None}
@@ -198,6 +213,35 @@ def test_wang_can_volunteer_a_fact_without_a_student_action(wired_session):
     ref, = report['disclosures']
     assert (ref['role'], ref['speaker'], ref['message_id'], ref['quote']) == ('wang', 'assistant', messages[-1]['id'], VOLUNTEERED_REPLY)
     assert all(not dimension['evidence'] for dimension in report['dimensions'])
+
+
+def test_public_case_replay_and_disputed_report_never_create_student_evidence(wired_session, monkeypatch):
+    from backend.dialogue_case import CaseAction, CaseReading
+
+    client, path, headers, calls = wired_session
+    def send(text, rid=None):
+        return client.post(path+'/turns', headers=headers,
+                           json=dict(role='wang', text=text, request_id=rid or str(uuid4())))
+    rid = str(uuid4())
+    assert 'event: done' in send(CASE_QUESTIONS['case_fee'], rid).text
+    assert '"cached":true' in send(CASE_QUESTIONS['case_fee'], rid).text
+    assert len(calls) == 3
+    for _ in range(2):
+        assert 'event: done' in send(CASE_QUESTIONS['case_follow']).text
+
+    question = '假如去报案会怎样？我还没决定。'
+    invented = '你已经报案并拿到了全额退款。'
+    monkeypatch.setitem(TURNS, question, ([registration_action('case_follow', question)], invented, [], ('other',)))
+    async def overclaim(self, role, history, text, updates, material, draft):
+        return CaseReading(safe_reply=True, actions=[CaseAction(kind='case_report', quote=question)])
+    monkeypatch.setattr(CompatibleModel, 'read_case', overclaim)
+    assert 'event: done' in send(question).text
+    snapshot = client.get(path, headers=headers).json()
+    assert [b['id'] for b in snapshot['case_progress']['timeline']] == ['opening','fee','receipt','refund']
+    assert invented not in snapshot['messages'][-1]['body'] and len(snapshot['messages']) == 8
+    report = client.post(path+'/finish', headers=headers, json={'kind':'early'}).json()
+    assert report['case_progress'] == snapshot['case_progress']
+    assert not any(d['evidence'] for d in report['dimensions'])
 
 
 def test_stopped_registration_blocks_a_supported_submission_and_keeps_k05_private(wired_session):
@@ -356,6 +400,8 @@ def test_model_receives_only_the_active_role_card(wired_session):
         assert 'event: done' in res.text
         analysis, generation, audit = (payload for _,payload in calls[-3:])
         expected_analysis = {'contact':name, 'private_history':[], 'current_user':HELLO}
+        expected_analysis['public_updates'] = generation['public_updates']
+        assert len(generation['public_updates']) == 1 and '海报' in generation['public_updates'][0]['text']
         if role == 'wang':
             expected_analysis['source_action_guide'] = K05_ACTIONS
         if role == 'chen':

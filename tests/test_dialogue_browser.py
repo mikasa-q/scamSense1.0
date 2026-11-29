@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from backend.db import ROOT, Message, Receipt, StoryEvent, Trace
 from backend.main import create_app
 from backend.model import WANG_GENERATE, K05_AUDIT, K05_INTERPRET, CompatibleModel
-from test_model_wire import (AUTH_REPLY, CHEN_ASK, CHEN_GAP, CHEN_STARTER, INTEREST, LIN_ASK,
+from test_model_wire import (AUTH_REPLY, CASE_QUESTIONS, CHEN_ASK, CHEN_GAP, CHEN_STARTER, INTEREST, LIN_ASK,
                              LIN_ROUTE, LIN_STARTER, MIXED, QUESTION, REPLY, RESUME, SOURCE_REPLY,
                              STOP, WANG_STARTER, wire_fixture)
 
@@ -75,9 +75,11 @@ def ui(tmp_path, monkeypatch, request):
 
 
 def send(page, text):
+    existing = page.locator('.message.user:not(.draft-bubble) p').filter(has_text=text)
+    index = existing.count()
     page.locator('#message').fill(text)
     page.get_by_role('button', name='发送', exact=True).click()
-    page.locator('.message.user:not(.draft-bubble) p').filter(has_text=text).wait_for()
+    existing.nth(index).wait_for()
 
 
 def archive_new(page):
@@ -266,7 +268,7 @@ def test_refresh_during_sse_and_replay_completed_request(ui, monkeypatch):
     before = counts(ui, sid)
     replay = p.request.post(req.url, headers={'Authorization':req.header_value('authorization')}, data=req.post_data_json)
     assert replay.ok and '"cached":true' in replay.text()
-    assert counts(ui, sid) == before == (1, 2, 2) and len(ui.calls) == 3
+    assert counts(ui, sid) == before == (1, 3, 2) and len(ui.calls) == 3
     p.reload(); expect(p.locator('.message')).to_have_count(2)
 
 
@@ -323,7 +325,7 @@ def test_refresh_during_sse_recovers_over_slow_session_reads(ui, monkeypatch):
     with ui.factory() as db:
         assert db.execute(select(Receipt.request_id, Receipt.status).where(Receipt.sid == sid)).one() == (turn_ids[0], 'done')
         assert db.scalars(select(Message.speaker).where(Message.sid == sid).order_by(Message.id)).all() == ['user', 'assistant']
-    assert counts(ui, sid) == (1, 2, 2)
+    assert counts(ui, sid) == (1, 3, 2)
     assert [prompt for prompt, _ in ui.calls] == [K05_INTERPRET, WANG_GENERATE, K05_AUDIT]
 
 
@@ -340,7 +342,7 @@ def test_missing_terminal_sse_frame_recovers_committed_reply(ui):
     expect(p.locator('#message')).to_have_value('')
     expect(p.get_by_role('alert')).to_have_count(0)
     p.reload(); expect(p.locator('.message')).to_have_count(2)
-    assert counts(ui, p.url.split('/chat/')[1].split('/')[0]) == (1, 2, 2) and len(ui.calls) == 3
+    assert counts(ui, p.url.split('/chat/')[1].split('/')[0]) == (1, 3, 2) and len(ui.calls) == 3
     # Citing a message without a reason still preserves the link, not a judgment.
     p.get_by_role('button', name='作出决策').click(); p.get_by_role('radio', name='先核实再决定', exact=False).check()
     p.get_by_text('引用本场原话', exact=False).click(); p.get_by_role('checkbox', name=REPLY, exact=False).check()
@@ -380,4 +382,33 @@ def test_refresh_after_failed_turn_retries_same_receipt(ui, monkeypatch, malform
     expect(p.locator('.message.assistant p')).to_have_text(REPLY)
     assert retry.value.post_data_json['request_id'] == failed.value.post_data_json['request_id']
     sid = retry.value.url.split('/sessions/')[1].split('/')[0]
-    assert counts(ui, sid) == (1, 2, 2)
+    assert counts(ui, sid) == (1, 3, 2)
+
+
+def test_free_text_drives_fee_verification_and_recovery_across_contacts(ui):
+    from playwright.sync_api import expect
+    p = ui.page
+    panel = p.get_by_role('region', name='案情进展')
+    send(p, WANG_STARTER)
+    expect(panel.locator('h3')).to_contain_text('春季交流会')
+    send(p, CASE_QUESTIONS['case_follow'])
+    expect(panel.locator('h3')).to_contain_text('排期')
+    send(p, CASE_QUESTIONS['case_fee'])
+    expect(panel.locator('h3')).to_contain_text('198 元')
+    p.locator('.roster-row').filter(has_text='林悦').click()
+    expect(p.locator('.message')).to_have_count(0)
+    send(p, CASE_QUESTIONS['case_check'])
+    expect(panel.locator('h3')).to_contain_text('企业回了')
+    p.reload()
+    expect(panel).to_contain_text('企业面试免费')
+    p.locator('.roster-row').filter(has_text='王宇').click()
+    for kind, title in [
+        ('case_warn', '关掉了付款页'), ('case_follow', '少了 198 元'), ('case_save', '原始交易'),
+        ('case_follow', '298 元'), ('case_stop', '第二笔钱保住了'), ('case_report', '受理编号'),
+    ]:
+        send(p, CASE_QUESTIONS[kind])
+        expect(panel.locator('h3')).to_contain_text(title)
+    p.get_by_role('button', name='提前结束训练').click()
+    p.get_by_role('button', name='结束并查看复盘').click()
+    expect(panel).to_contain_text('受理编号')
+    expect(p.locator('.dimension').filter(has_text='决策合理性')).to_contain_text(CASE_QUESTIONS['case_stop'])
