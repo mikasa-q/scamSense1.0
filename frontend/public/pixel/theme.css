@@ -1,0 +1,17 @@
+@font-face{font-family:'Field Display';src:url('./field-display.woff2') format('woff2');font-display:swap;font-style:normal;font-weight:400}
+:root{
+  color-scheme:light;
+  --paper:var(--site-bg,#f6f2e9);--panel:var(--site-surface,#fffcf5);--ink:var(--site-fg,#2d2b40);--dark:#2b2a40;
+  --muted:var(--site-muted,#625e69);--line:var(--site-border,#cdc5be);--rule:#a2999e;--shadow:#c8beb6;
+  --mint:var(--site-accent,#a6e3cd);--on-mint:var(--site-on-accent,#203b39);--gold:#ffd68c;--lavender:#d6cce9;
+  --display:'Field Display','Microsoft YaHei UI','PingFang SC',sans-serif;
+  --body:var(--site-font,'Segoe UI','Microsoft YaHei UI','PingFang SC','Noto Sans CJK SC',sans-serif);
+  --mono:'Cascadia Mono',Consolas,'SFMono-Regular',monospace;
+  --corner:var(--site-radius,2px);
+  color:var(--ink);background-color:var(--paper);font-family:var(--body);font-synthesis:none;
+}
+*{box-sizing:border-box}body{margin:0}h1,h2,h3,p,blockquote,figure{margin:0}
+button,input,textarea,select{font:inherit;color:inherit}button,summary{cursor:pointer;touch-action:manipulation}button:disabled{cursor:wait;opacity:.64}a{color:inherit}button,a,summary{-webkit-tap-highlight-color:transparent}
+:where(a,button,summary,input,textarea,[tabindex]):focus-visible{outline:3px solid #146a71;outline-offset:4px}
+::selection{background:#ffe2a8;color:#2c293d}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}

@@ -32,8 +32,8 @@ const choices = {agreed:'可以给', deferred:'先不提供', refused:'不愿提
   </section>
 </template>
 <style scoped>
-.registration-panel{padding:14px 18px;border-top:1px solid var(--line);background:#f5f8ef}
+.registration-panel{padding:14px 18px;border-top:1px solid var(--line);background:#f6f1e7}
 .registration-panel p,.registration-panel a,.submission-ref{font-size:13px;line-height:1.7}
 .field-list{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin:12px 0}
-.field-list li{display:grid;align-content:start;justify-items:start;gap:5px;padding-left:12px;border-left:3px solid #c4d5b3;min-width:0}.registration-panel a{text-decoration:underline;overflow-wrap:anywhere}
+.field-list li{display:grid;align-content:start;justify-items:start;gap:5px;padding-left:12px;border-left:3px solid #b6a68d;min-width:0}.registration-panel a{text-decoration:underline;overflow-wrap:anywhere}
 </style>

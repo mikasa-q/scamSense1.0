@@ -12,6 +12,11 @@
 !frontend/tsconfig.json
 !frontend/vite.config.ts
 !frontend/public/fieldnote.html
+!frontend/public/pixel/*.png
+!frontend/public/pixel/*.woff2
+!frontend/public/pixel/*.css
+!frontend/public/pixel/OFL.txt
+!frontend/public/pixel/lens.svg
 !frontend/src/*.ts
 !frontend/src/*.css
 !frontend/src/*.vue

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
-import {ArrowLeft, ArrowRight, ArrowUpRight, BookOpenText, Check, ChevronRight, CircleHelp, Fingerprint, FolderClock, LayoutDashboard, LockKeyhole, Menu, MessageSquareText, NotebookPen, PanelLeft, Plus, Radio, RefreshCw, ShieldCheck, X} from 'lucide-vue-next'
+import {ArrowLeft, ArrowRight, BookOpenText, ChevronRight, FolderClock, Gamepad2, Menu, NotebookPen, Plus, RefreshCw, ShieldCheck, X} from 'lucide-vue-next'
 import Desk from './components/Desk.vue'
 import Chat from './components/Chat.vue'
 import Story from './components/Story.vue'
@@ -36,12 +36,14 @@ async function start(force=false) {if(starting.value)return;starting.value=true;
 function routeChange(){invited.value=captureInvitation();const old=r.value;r.value=route();menu.value=false;error.value='';document.title=`${titles[r.value.page]} · ScamSense`;if(r.value.page!==old.page || r.value.id!==old.id){window.scrollTo(0,0);load()}if(r.value.page==='chat')check()}
 function stored(e:StorageEvent){if(e.key===storage){records.value=savedRecords();if(!current.value&&['story','chat','review'].includes(r.value.page))load()}}
 function documentFocus(){document.getElementById('main-content')?.focus()}
-function esc(e:KeyboardEvent){if(e.key==='Escape')menu.value=false}
+function closeNavigation(){if(menu.value){menu.value=false;nextTick(()=>document.getElementById('main-content')?.focus({preventScroll:true}))}}
+function esc(e:KeyboardEvent){if(e.key==='Escape'&&menu.value){menu.value=false;document.getElementById('nav-toggle')?.focus()}}
 const sampleHeight=ref(730);let observer:ResizeObserver|undefined
 function fitSample(e:Event) {observer?.disconnect();const el=(e.target as HTMLIFrameElement).contentDocument?.body;if(!el)return;const fit=()=>{sampleHeight.value=Math.ceil(el.getBoundingClientRect().height)+4};observer=new ResizeObserver(fit);observer.observe(el);fit()}
 onMounted(()=>{window.addEventListener('hashchange',routeChange);window.addEventListener('storage',stored);window.addEventListener('keydown',esc);document.title=`${titles[r.value.page]} · ScamSense`;load();check()})
 onBeforeUnmount(()=>{window.removeEventListener('hashchange',routeChange);window.removeEventListener('storage',stored);window.removeEventListener('keydown',esc);observer?.disconnect()})
-const nav=[{page:'desk',label:'训练工作台',icon:LayoutDashboard},{page:'archive',label:'训练记录',icon:FolderClock},{page:'sample',label:'示例复盘',icon:NotebookPen}]
+const nav=[{page:'desk',label:'训练工作台',icon:Gamepad2},{page:'archive',label:'训练记录',icon:FolderClock},{page:'sample',label:'示例复盘',icon:NotebookPen},{page:'guide',label:'训练指南',icon:BookOpenText}]
+const navPage=computed(()=>r.value.page==='story'?'desk':['chat','review'].includes(r.value.page)?'archive':r.value.page)
 const guides=[
   {q:'怎么玩这个案件？',a:'从班群里的一张招聘截图开始，每幕选择一个行动。有时你选择见谁，有时是判断哪条信息更可信。不需要输入文字或真实资料。'},
   {q:'资料真的提交了吗？',a:'只有明确选择提交，模拟项目 A 才进入顾问的虚构初筛表。暂缓、听介绍或退出都不等于提交；后来叫停也不等于删除已收的副本。'},
@@ -50,9 +52,12 @@ const guides=[
   {q:'怎么续玩或查旧记录？',a:'在同一浏览器、同一网址打开训练记录。旧版私聊和复盘按原样回看，不补算新分数。浏览器保存访问凭据，清除后不能只凭链接找回。'}]
 </script>
 <template><a class="skip-link" href="#main-content" @click.prevent="documentFocus">跳至主要内容</a><div class="app-shell">
-  <div v-if="menu" class="nav-overlay" @click="menu=false"></div><aside :class="['sidebar',{open:menu}]" aria-label="主导航"><a href="#/desk" class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="11" fill="#214439"/><g fill="none" stroke="#def098" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18v-6h6m10 0h6v6m0 6v5h-6M9 24v5h6"/><path d="M25 16h-8a2.5 2.5 0 0 0 0 5h5a2.5 2.5 0 0 1 0 5h-8" transform="translate(0 -1)"/></g></svg><span>ScamSense<small>求职判断力训练室</small></span></a><button class="mobile-close icon-button" aria-label="收起导航" @click="menu=false"><X :size="20"/></button>
-  <div class="nav-caption">WORKSPACE <i></i></div><nav><a v-for="n in nav" :key="n.page" :href="`#/${n.page}`" :class="{active:r.page===n.page || (n.page==='desk'&&r.page==='story') || (n.page==='archive'&&r.page==='review')}" :aria-current="r.page===n.page?'page':undefined"><component :is="n.icon" :size="18"/>{{n.label}}</a></nav><div class="nav-caption second">RESOURCES <i></i></div><nav><a href="#/guide" :class="{active:r.page==='guide'}"><CircleHelp :size="18"/>训练指南</a></nav><div class="sidebar-end"><div class="privacy-symbol"><ShieldCheck :size="20"/></div><span><b>虚构情境训练</b><small>不使用真实个人资料</small></span></div></aside>
-  <div class="workspace"><header class="topbar"><div><button class="mobile-menu icon-button" aria-label="展开导航" :aria-expanded="menu" @click="menu=true"><Menu :size="20"/></button><PanelLeft class="desktop-mark" :size="16"/><span class="crumb">训练空间</span><ChevronRight :size="13"/><b>{{titles[r.page]}}</b></div><span class="lab-status"><i></i> FIELD LAB <span>/</span> 校园版</span></header>
+  <header class="masthead"><div class="mast-inner">
+    <a href="#/desk" class="brand" @click="closeNavigation"><img src="/pixel/lens.svg" width="38" height="38" alt=""><span><b lang="en">ScamSense</b><small>求职判断力训练室</small></span></a>
+    <button id="nav-toggle" class="mobile-menu icon-button" :aria-label="menu?'收起导航':'展开导航'" aria-controls="main-nav" :aria-expanded="menu" @click="menu=!menu"><component :is="menu?X:Menu" :size="20" aria-hidden="true"/></button>
+    <nav id="main-nav" :class="['mast-nav',{open:menu}]" aria-label="主导航"><a v-for="n in nav" :key="n.page" :href="`#/${n.page}`" :class="{active:navPage===n.page}" :aria-current="r.page===n.page?'page':navPage===n.page?'location':undefined" @click="closeNavigation"><component :is="n.icon" :size="16" aria-hidden="true"/>{{n.label}}</a></nav>
+    <span class="edition"><i aria-hidden="true"></i> CAMPUS EDITION</span>
+  </div></header><div class="workspace">
   <main id="main-content" tabindex="-1"><div v-if="error" class="notice global-error" role="alert"><div><b>暂时无法完成操作</b><p>{{error}}</p></div><button v-if="current" class="icon-button" aria-label="重试加载" @click="load()"><RefreshCw :size="16"/></button><button class="icon-button" aria-label="关闭提示" @click="error='' "><X :size="16"/></button></div>
     <div v-if="classroom && r.page==='desk'" class="notice" role="status"><ShieldCheck :size="18"/><div><b>班级训练</b><p>{{invited?'已读取邀请。点击下方按钮进入自己的训练。':'新建训练请使用组织者发给你的班级邀请链接；已有训练仍可从训练记录进入。'}}</p><p>剧情选项不调用模型；结局保存后才将本局选择轨迹交给后端模型评分。</p></div></div>
     <Desk v-if="r.page==='desk'" :resume="!!latest" :starting="starting" @start="start"/>
@@ -64,4 +69,4 @@ const guides=[
     <Chat v-else-if="r.page==='chat'&&session&&session.mode!=='story'" :key="session.id" :session="session" :role="r.role" :target="r.target"/>
     <Review v-else-if="r.page==='review'&&session?.mode!=='story'&&session?.review" :report="session.review" :sid="session.id" :messages="session.messages"/>
     <a v-else href="#/desk" class="btn light"><ArrowLeft :size="15"/> 回到工作台</a>
-    <footer class="page-foot"><span>SCAMSENSE &nbsp; / &nbsp; FIELD LAB</span><span>仅供模拟训练 · 不鉴定真实招聘方</span></footer></main></div></div></template>
+    <footer class="page-foot"><span><i class="footer-bars" aria-hidden="true"></i>仅供模拟训练 · 不使用真实个人资料</span><span lang="en">SCAMSENSE / CAMPUS FIELD LAB</span></footer></main></div></div></template>

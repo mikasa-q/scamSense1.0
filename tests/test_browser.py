@@ -61,6 +61,25 @@ def ui(tmp_path, monkeypatch, request):
         assert not errors
 
 
+@pytest.mark.parametrize('width',[390,1280])
+def test_pixel_assets_navigation_and_sample_anchors(ui,width):
+    from playwright.sync_api import expect
+    p=ui.page;p.set_viewport_size({'width':width,'height':844})
+    p.get_by_role('button',name='进入训练').wait_for()
+    assert p.locator('.case-picture img').evaluate('(im)=>im.decode().then(()=>im.naturalWidth)')==384
+    assert p.locator('.contact-card .portrait').evaluate_all('(imgs)=>Promise.all(imgs.map(im=>im.decode().then(()=>im.naturalWidth)))')==[40]*3
+    assert p.evaluate('async()=> (await document.fonts.load(\'24px "Field Display"\',"那张被裁掉页脚的海报")).length')==1
+    nav=p.get_by_role('navigation',name='主导航')
+    if width==390:
+        toggle=p.get_by_role('button',name='展开导航');toggle.focus();p.keyboard.press('Enter')
+        nav.get_by_role('link',name='训练指南').focus();p.keyboard.press('Escape');expect(toggle).to_be_focused();expect(nav).to_be_hidden()
+        p.keyboard.press('Enter')
+    nav.get_by_role('link',name='示例复盘').click();sample=p.frame_locator('.sample-frame');sample.get_by_role('link',name='定位王宇回复').click()
+    expect(sample.locator('.line:target')).to_contain_text('没亲自核实');sample.locator('#r1 a').click();expect(sample.locator('.card:target')).to_contain_text('角色实际披露')
+    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth && document.querySelector("iframe").contentDocument.documentElement.scrollWidth<=document.querySelector("iframe").clientWidth')
+    assert not ui.model.calls
+
+
 def enter(p):
     p.get_by_role('button',name='进入训练').click()
     p.locator('[data-option=ask_wang]').wait_for()
