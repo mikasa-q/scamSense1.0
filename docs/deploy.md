@@ -2,11 +2,11 @@
 
 邀请模式（`SCAMSENSE_ACCESS_MODE=classroom`）发完整的班级邀请；免邀请模式（`public`）直接发 [学生网页](https://scamsense-lab-cnexhxc1kvo.qoder.zone/)。两者都只开放新建自己的训练，不要转发自己的聊天页。
 
-分支剧情版的本地验收见 [验收记录](verification.md)。以下 11 月 26 日的线上结果是**旧版**；尚不代表新剧情已发布。升级时后端和前端须使用同一版本，沿用原库、原域名、原班级设置；不能只替换静态页面。
+**2026-11-29 分支剧情版已上线**：[可直接转发给同学的免邀请网址](https://scamsense-lab-cnexhxc1kvo.qoder.zone/)。GitHub 发布分支为 `release/campus-story-v1`，线上程序提交为 `5021a60`；未合入 `main`，也未部署到另一个跟踪 `main` 的 Railway 服务。原 `api` 服务使用原卷、原域名和原准入设置，Qoder Sites 沿用原项目和网址。备份、历史记录数量和线上学生流程见[验收记录](verification.md)。以下 11 月 26 日的班级邀请是旧版历史，不是当前分发方式。
 
 ## 班级入口与验收（2026-11-26，北京时间）
 
-- **现在发给同学：** 使用组织者本机 `data/classroom-invitation.txt` 中的 Railway 完整邀请。网页和 API 都在 Railway，已通过真实 DeepSeek 对话、刷新和复盘验收；学生不需要模型密钥。
+- **11 月 26 日当时使用的入口：** 使用组织者本机 `data/classroom-invitation.txt` 中的 Railway 完整邀请。网页和 API 都在 Railway，已通过真实 DeepSeek 对话、刷新和复盘验收；学生不需要模型密钥。
 - **原 Qoder Sites 入口：** [ScamSense 求职判断力训练室](https://scamsense-lab-cnexhxc1kvo.qoder.zone) 已发布同一班级前端。发布时为私有，随后核对时已允许匿名打开网页；这不代表可以无邀请开场或读取别人的记录。`data/classroom-invitation-qoder.txt` 是同一邀请码对应的 Sites 链接。站点访问权限和新建训练的邀请不是一回事；邀请文件均不进 Git 或发布包。浏览器的训练凭据按域名保存，从哪里开的训练就从哪里回看。
 
 | 本次 Sites 同步 | 实测结果 |

@@ -2,6 +2,8 @@
 
 在虚构校园招聘案件《那张被裁掉页脚的海报》中，和大学同学王宇、招聘顾问陈浩、企业 HR 林悦打交道。新训练有 9 个可操作场景、4 个结局；每次只呈现此刻可选的 2–3 个行动或判断，不输入个人资料。旧版私聊、显式登记和复盘保留原记录，不按新量表补打分。
 
+**学生入口（可直接转发，无需邀请码）：[https://scamsense-lab-cnexhxc1kvo.qoder.zone/](https://scamsense-lab-cnexhxc1kvo.qoder.zone/)**。原站点已于 2026-11-29 更新为选项剧情版，点「进入训练」即可开始。
+
 ## 本地运行
 
 安装 Python 3.11+（推荐 3.13）、Node.js 22.12+ 和 npm，在仓库根目录运行：
@@ -52,7 +54,7 @@ $env:SCAMSENSE_BROWSER_CHANNEL='msedge'
 
 ## 原有托管与 Docker
 
-[部署与班级邀请](docs/deploy.md)保留 Railway 持久卷保护、公开/邀请两种开场模式以及 Render/CVM 的原有配置。班级邀请在 `#invite=...` 片段中传递，仅用于建场，不能读取别人的场次。分离前端时，构建前设置非敏感的 `VITE_API_BASE_URL`，后端用 `SCAMSENSE_WEB_ORIGIN` 精确允许该前端来源。本次本地构建不代表线上已发布。
+[部署与班级邀请](docs/deploy.md)保留 Railway 持久卷保护、公开/邀请两种开场模式以及 Render/CVM 的原有配置。班级邀请在 `#invite=...` 片段中传递，仅用于建场，不能读取别人的场次。分离前端时，构建前设置非敏感的 `VITE_API_BASE_URL`，后端用 `SCAMSENSE_WEB_ORIGIN` 精确允许该前端来源。本版的线上验证与本机真实模型验证分别记录在[验收记录](docs/verification.md)。
 
 ```sh
 docker build -t scamsense:local .
