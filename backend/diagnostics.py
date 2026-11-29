@@ -19,6 +19,7 @@ class Rule(Enum):
     audit_unsafe = 'semantic audit rejected the reply'
     evidence_index = 'invalid evidence indexes'
     unverified_permission = 'unverified permission'
+    consultant_claim = 'unsupported consultant statement about authorization or data handling'
     disclosure_not_permitted = 'disclosure outside permitted facts'
     disclosure_quote_mismatch = 'disclosure quote is not in the reply'
     k05_excerpt = 'unexpected K05 excerpt'
@@ -61,3 +62,12 @@ def log_turn_failure(stage, exc):
         record['http_status'] = exc.response.status_code
     # Exception messages and tracebacks may carry provider output, SQL parameters or authorization headers.
     logging.getLogger(__name__).warning('%s', json.dumps(record, separators=(',', ':')))
+
+
+def log_consultant_outcome(outcome, reason=None, repair_issue=None):
+    record = {'event':'consultant_fact_turn', 'outcome':outcome}
+    if reason:
+        record['reason'] = reason
+    if repair_issue:
+        record['repair_issue'] = repair_issue
+    logging.getLogger('uvicorn.error').info('%s', json.dumps(record, separators=(',', ':')))

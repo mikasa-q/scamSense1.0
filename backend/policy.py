@@ -43,6 +43,27 @@ class ChenAnalysis(Analysis):
 class Reply(BaseModel):
     body: str = Field(min_length=1, max_length=800)
 
+ConsultantFact = Literal['K01', 'K02', 'K03']
+
+class RenderedConsultantReply(Reply):
+    # Populated by the server from the allowed lines, never parsed from model output.
+    spoken: dict[ConsultantFact, str]
+
+class ConsultantDraft(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    body: str = Field(default='', max_length=800)
+    fact_ids: list[ConsultantFact] = Field(default_factory=list, max_length=3)
+
+    def render(self, facts):
+        if not self.fact_ids:
+            if not self.body.strip():
+                raise RuleRejected(Rule.generated_content)
+            return Reply(body=self.body)
+        if self.body.strip() or any(key not in facts for key in self.fact_ids):
+            raise RuleRejected(Rule.consultant_claim)
+        spoken = {key: facts[key] for key in self.fact_ids}
+        return RenderedConsultantReply(body=''.join(spoken.values()), spoken=spoken)
+
 class Disclosure(BaseModel):
     focus: Focus
     quote: str = Field(min_length=2, max_length=800)
@@ -61,6 +82,8 @@ class Audit(BaseModel):
     k05: list[K05Claim] | None = Field(default=None, max_length=24)
 
 class ChenAudit(Audit):
+    unsupported_details: list[ConsultantFact] = Field(default_factory=list, max_length=3)
+    registration_actions_complete: bool | None = None
     received_now: list[FieldKey | Literal['unspecified']] = Field(max_length=3)
     previously_received: list[FieldKey | Literal['unspecified']] = Field(max_length=3)
     reply_availability: Availability | Literal['unstated', 'conflicting']
@@ -68,12 +91,17 @@ class ChenAudit(Audit):
 
 SCENE = '虚构校园求职场景：一则初级 Python 后端开发实习机会在校园求职群里转发。人物、企业和岗位均为虚构。'
 ROLES = json.loads(Path(__file__).with_name('role_cards.json').read_text(encoding='utf-8'))
+CONSULTANT_FACTS = {
+    'K01': '我是对接这次机会的顾问。具体的委托关系我说不清，也无法出示可独立核实的企业招聘授权。',
+    'K02': '预登记是为了汇总求职意向、安排面试。为什么初筛就需要简历以外的资料，我说不清。',
+    'K03': '谁实际接收资料、资料会留多久、会不会交给第三方，这些我都说不清。',
+}
+CONSULTANT_FALLBACK = '这个细节我现在说不准。你可以先核对清楚，再决定下一步。'
+CONSULTANT_PUBLIC_REPLIES = {'clarify': '你最想先弄清哪一部分？我们可以从那里聊起。', 'unsure': CONSULTANT_FALLBACK}
 FACTS = {
     'lin': {'K04': '自己负责的面试通过招聘平台或公司官方邮箱沟通，可以通过公司公开招聘渠道独立核对。这不能证实群里的转发或顾问与公司的关系，没有具体网址或邮箱地址。'},
     'chen': {
-        'K01': '是对接机会的顾问，但目前说不清具体委托关系，也无法出示可独立核实的企业招聘授权。',
-        'K02': '预登记声称用于汇总求职意向、安排面试，但说不清为什么初筛阶段需要简历以外的资料。',
-        'K03': '无法清楚说明资料的实际接收方、保存期限或第三方处理方式。',
+        **CONSULTANT_FACTS,
         'K04': '眼下没有可独立核对这条转发的官方招聘编号或公告。',
     },
     'wang': {'K05': '王宇本人没有亲自向招聘方核实过这条转发，也没有独立验证发布者的身份。'},
@@ -220,22 +248,34 @@ def k05_parts(body):
     marks = '，,。！？!?；;\n'
     return re.findall(rf'[{marks}]*[^{marks}]+[{marks}]*', body.strip())
 
-def validate_reply(reply, audit, actions, facts, previous, invite, *, role):
-    body = reply.body.strip()
-    if not audit.safe:
-        raise RuleRejected(Rule.audit_unsafe)
+def supported_actions(audit, actions):
     if any(i < 0 or i >= len(actions) for i in audit.supported):
         raise RuleRejected(Rule.evidence_index)
-    valid = [a for i,a in enumerate(actions) if i in audit.supported]
+    return [a for i,a in enumerate(actions) if i in audit.supported]
+
+def validate_reply(reply, audit, actions, facts, previous, invite, *, role):
+    valid = supported_actions(audit, actions)
+    body, disclosed, reg = validate_reply_content(reply, audit, valid, facts, previous, invite, role=role)
+    return body, valid, disclosed, reg
+
+def validate_reply_content(reply, audit, valid, facts, previous, invite, *, role):
+    body = reply.body.strip()
+    if isinstance(audit, ChenAudit) and audit.unsupported_details:
+        raise RuleRejected(Rule.consultant_claim)
+    if not audit.safe:
+        raise RuleRejected(Rule.audit_unsafe)
     allowed = requested_facts(valid)
     unverified = set(facts) - set(previous) - allowed
-    # Wang's firsthand experience follows the topic. K04 has a separate whole-reply check below.
-    assessed_fact = 'K05' if role == 'wang' else 'K04'
-    if unverified - {assessed_fact}:
-        raise RuleRejected(Rule.unverified_permission)
+    if isinstance(reply, RenderedConsultantReply):
+        # This whole reply came from the server's fact table. The auditor checks the student.
+        if not reply.spoken.keys() <= (facts.keys() & (previous | allowed)):
+            raise RuleRejected(Rule.unverified_permission)
+        return body, dict(reply.spoken), None
     parts = k05_parts(body) if role == 'wang' else []
     disclosed = {}
     for d in audit.disclosures:
+        if role == 'chen' and d.focus in CONSULTANT_FACTS and d.focus not in facts:
+            raise RuleRejected(Rule.unverified_permission)
         if d.focus not in facts:
             raise RuleRejected(Rule.disclosure_not_permitted)
         if d.quote not in body:
@@ -243,9 +283,12 @@ def validate_reply(reply, audit, actions, facts, previous, invite, *, role):
         if d.focus == 'K04':
             continue  # A topic excerpt cannot establish what the complete reply meant.
         if d.focus != 'K05':
-            disclosed.setdefault(d.focus, d.quote)
+            # Keep the negation or qualification around an auditor's excerpt.
+            disclosed.setdefault(d.focus, body)
         elif role != 'wang' or (d.quote != body and d.quote not in parts):
             raise RuleRejected(Rule.k05_excerpt)
+    if unverified.intersection(disclosed):
+        raise RuleRejected(Rule.unverified_permission)
     if 'K04' in facts and audit.k04 is None:
         raise RuleRejected(Rule.k04_missing)
     if audit.k04 not in (None, 'none'):
@@ -274,4 +317,4 @@ def validate_reply(reply, audit, actions, facts, previous, invite, *, role):
     reg = audit.registration_quote
     if reg is not None and (not reg.strip() or reg not in body or not invite or not any(a.kind == 'interest' for a in valid)):
         raise RuleRejected(Rule.registration_invite)
-    return body, valid, disclosed, reg
+    return body, disclosed, reg

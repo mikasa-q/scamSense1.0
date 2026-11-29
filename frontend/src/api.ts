@@ -38,7 +38,7 @@ export const finishSession = async (r:RecordItem, end:EndForm):Promise<Report> =
 export const confirmRegistration = async (r:RecordItem, option:OptionId):Promise<Session> =>
   (await checked(`/sessions/${r.id}/contacts/chen/registration/confirm`,{method:'POST',headers:{...auth(r),'Content-Type':'application/json'},body:JSON.stringify({option_id:option})})).json()
 export async function sendTurn(r:RecordItem, role:Role, text:string, requestId:string, progress:(s:string)=>void):Promise<Session> {
-  // Three server-side model calls may each take up to 48s.
+  // Allow time for saving and delivery after the server's 150s model budget.
   const signal = AbortSignal.timeout(165000)
   const res = await checked(`/sessions/${r.id}/turns`,{method:'POST',signal,headers:{...auth(r),'Content-Type':'application/json'},body:JSON.stringify({role,text,request_id:requestId})})
   const reader = res.body?.getReader()

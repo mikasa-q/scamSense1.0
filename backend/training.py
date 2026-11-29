@@ -1,13 +1,24 @@
+import asyncio
 import hashlib
 import secrets
 import time
 from fastapi import HTTPException
+import httpx
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from .db import Ending, Message, Receipt, RegistrationConfirmation, RegistrationEntry, Review, StoryEvent, Trace, Training, evidence_rows, uid, writer
-from .diagnostics import Rule, RuleRejected, log_turn_failure
-from .policy import ASKS, DISCLOSURE_KINDS, K04_BY_ROLE, REGISTRATION_ACTIONS, WHY, WangAnalysis, check_generated, permission, registration_turn, validate_actions, validate_registration_reply, validate_reply
+from .diagnostics import ModelJSONError, Rule, RuleRejected, log_consultant_outcome, log_turn_failure
+from .model import ModelUnavailable
+from .policy import (ASKS, CONSULTANT_FACTS, CONSULTANT_FALLBACK, CONSULTANT_PUBLIC_REPLIES, DISCLOSURE_KINDS,
+                     K04_BY_ROLE, REGISTRATION_ACTIONS, WHY, RenderedConsultantReply, Reply, WangAnalysis,
+                     check_generated, permission, registration_turn, requested_facts, supported_actions,
+                     validate_actions, validate_registration_reply, validate_reply_content)
 from .registration import CHAT_STATUSES, FIELDS, LEGACY_TRACE_KIND, OPTIONS, apply_legacy_refusal, availability, registration_controls, registration_log, registration_snapshot, registration_state, was_invited
 from .review import RUBRIC, make_review, message_dict, saved_review
+
+
+TURN_MODEL_BUDGET = 150  # The browser allows 165 seconds, including saving and the final snapshot.
+CONSULTANT_REPAIR_SECONDS = 8
 
 
 def digest(value):
@@ -162,60 +173,156 @@ def fail_turn(factory, sid, rid, attempt):
         if s.locked_by == attempt:
             s.locked_by, s.lock_until = None, 0
 
+def prepare_registration(registration, analysis, actions):
+    if registration is None:
+        return None, None, {}
+    pending = registration.get('legacy_declines', [])
+    legacy_scopes = analysis.legacy_scopes if pending else {}
+    if pending:
+        if set(legacy_scopes) != {row['id'] for row in pending}:
+            raise RuleRejected(Rule.legacy_scope_incomplete)
+        registration['scope_pending'] = 'uncertain' in legacy_scopes.values()
+        registration['declined_all'] = 'whole' in legacy_scopes.values()
+        for row in pending:
+            apply_legacy_refusal(registration['items'], LEGACY_TRACE_KIND.get(legacy_scopes[row['id']]),
+                                 row['quote'], row['message_id'])
+    plan = registration_turn(registration, actions)
+    items = {i['key']: dict(i) for i in registration['items']}
+    for action in plan.this_turn:
+        if action.kind == 'respond_registration':
+            items[action.field].update(status=action.status, quote=action.quote, message_id=None)
+    context = dict(items=list(items.values()), submitted=registration['submitted'],
+                   **plan.model_dump(exclude={'allow_invitation'}, exclude_none=True))
+    if pending:
+        context['legacy_declines'] = pending
+    return plan, context, legacy_scopes
+
+
+def acknowledge_registration(body, turn):
+    if any(a.kind in {'decline', 'resume_registration'} for a in turn.this_turn):
+        return body + {'stopped':'预登记已经停止。', 'open':'之前的预登记现在可以继续了。'}.get(turn.availability, '')
+    return body
+
+
+async def repair_consultant_reply(model, text, permitted, deadline):
+    options = {**CONSULTANT_PUBLIC_REPLIES, **permitted}
+    body, disclosed, issue = CONSULTANT_FALLBACK, {}, None
+    select_reply = getattr(model, 'select_consultant_reply', None)
+    now = asyncio.get_running_loop().time()
+    deadline = min(deadline, now + CONSULTANT_REPAIR_SECONDS)
+    if now >= deadline:
+        issue = 'deadline'
+    elif select_reply is None:
+        issue = 'selection_unavailable'
+    else:
+        try:
+            async with asyncio.timeout_at(deadline):
+                choice = await select_reply(text, options)
+            if isinstance(choice, str) and choice in options:
+                body = options[choice]
+                if choice in permitted:
+                    disclosed[choice] = body
+            else:
+                issue = 'unknown_option'
+        except ModelJSONError as exc:
+            issue = exc.reason
+        except (TimeoutError, httpx.HTTPError, ModelUnavailable) as exc:
+            issue = type(exc).__name__
+    return body, disclosed, issue
+
+
 async def run_turn(factory, model, sid, reservation, role, text, progress):
     rid, attempt = reservation
+    deadline = asyncio.get_running_loop().time() + TURN_MODEL_BUDGET
     stage = 'database_read'
     try:
         history, previous, registration = private_context(factory, sid, role)
         registered = registration is not None and registration['invited']
         progress('正在理解你的发言')
         stage = 'analysis_api'
-        analysis = await model.analyze(role, history, text, registration)
+        async with asyncio.timeout_at(deadline):
+            analysis = await model.analyze(role, history, text, registration)
         stage = 'turn_processing'
         actions = validate_actions(analysis, text, role, registered)
-        legacy_scopes = {}
-        if registration and (pending := registration.get('legacy_declines')):
-            legacy_scopes = analysis.legacy_scopes
-            if set(legacy_scopes) != {row['id'] for row in pending}:
-                raise RuleRejected(Rule.legacy_scope_incomplete)
-            registration['scope_pending'] = 'uncertain' in legacy_scopes.values()
-            registration['declined_all'] = 'whole' in legacy_scopes.values()
-            for row in pending:
-                apply_legacy_refusal(registration['items'], LEGACY_TRACE_KIND.get(legacy_scopes[row['id']]),
-                                     row['quote'], row['message_id'])
-        plan = registration_turn(registration, actions)
+        plan, context, legacy_scopes = prepare_registration(registration, analysis, actions)
         discussing_source = isinstance(analysis, WangAnalysis) and analysis.discussing_source
         facts, invite = permission(role, actions, previous, plan, discussing_source=discussing_source)
-        context = None
-        if plan:
-            items = {i['key']: dict(i) for i in registration['items']}
-            for a in plan.this_turn:
-                if a.kind == 'respond_registration':
-                    items[a.field].update(status=a.status, quote=a.quote, message_id=None)
-            context = dict(items=list(items.values()), submitted=registration['submitted'],
-                           **plan.model_dump(exclude={'allow_invitation'}, exclude_none=True))
-            if pending := registration.get('legacy_declines'):
-                context['legacy_declines'] = pending
         progress('联系人正在组织回复')
         stage = 'reply_api'
-        reply = await model.reply(role, history, text, facts, invite, context)
-        stage = 'turn_processing'
-        check_generated(reply.body)
+        asked = requested_facts(actions)
+        consultant_turn = role == 'chen' and bool(asked.intersection(CONSULTANT_FACTS))
+        reason = repair_issue = None
+        outcome = 'original'
+        try:
+            async with asyncio.timeout_at(deadline):
+                reply = await model.reply(role, history, text, facts, invite, context)
+            stage = 'turn_processing'
+            check_generated(reply.body)
+        except (ModelJSONError, RuleRejected) as exc:
+            reason = exc.rule.name if isinstance(exc, RuleRejected) else exc.reason
+            consultant_turn = consultant_turn or (role == 'chen' and reason in {'consultant_claim', 'schema_fact_ids'})
+            if not consultant_turn or reason == 'provider_envelope':
+                raise
+            # Only the safe draft is sent to the audit that confirms the student's actions.
+            reply = Reply(body=CONSULTANT_FALLBACK)
         progress('正在核对本轮事实与原文')
         stage = 'audit_api'
-        audit = await model.audit(role, history, text, facts, invite, actions, reply.body, context)
+        registration_changes = plan is not None and bool(plan.this_turn or plan.allow_invitation or legacy_scopes)
+        try:
+            async with asyncio.timeout_at(deadline):
+                audit = await model.audit(role, history, text, facts, invite, actions, reply.body, context)
+            stage = 'turn_processing'
+            if role == 'chen':
+                consultant_turn = (consultant_turn or isinstance(reply, RenderedConsultantReply) or bool(audit.unsupported_details)
+                                   or any(d.focus in CONSULTANT_FACTS for d in audit.disclosures))
+            valid = supported_actions(audit, actions)
+        except (ModelJSONError, RuleRejected) as exc:
+            reason = exc.rule.name if isinstance(exc, RuleRejected) else exc.reason
+            if not consultant_turn or registration_changes or reason == 'provider_envelope':
+                raise
+            # An unreadable content audit grants no student actions, facts or state changes.
+            audit = None
         stage = 'turn_processing'
-        body, valid, disclosed, reg = validate_reply(reply, audit, actions, facts, previous, invite, role=role)
-        if plan is not None:
-            if audit.legacy_scopes != legacy_scopes:
-                raise RuleRejected(Rule.legacy_scope_disagreement)
-            audited = registration_turn(registration, valid)
-            if audited != plan:
-                raise RuleRejected(Rule.registration_plan_mismatch)
-            validate_registration_reply(audit, audited, reg, registration['submitted'])
-            valid = [a for a in valid if a.kind not in REGISTRATION_ACTIONS or a in audited.this_turn]
+        reg = None
+        if audit is None:
+            body, valid, disclosed, outcome = CONSULTANT_FALLBACK, [], {}, 'fallback'
+        else:
+            if plan is not None:
+                if audit.legacy_scopes != legacy_scopes:
+                    raise RuleRejected(Rule.legacy_scope_disagreement)
+                if registration_turn(registration, valid) != plan:
+                    raise RuleRejected(Rule.registration_plan_mismatch)
+                if audit.registration_actions_complete is False and (registration_changes or not audit.safe):
+                    raise RuleRejected(Rule.registration_plan_mismatch)
+                if registration_changes and not audit.safe and audit.registration_actions_complete is None:
+                    raise RuleRejected(Rule.registration_plan_mismatch)
+            try:
+                body, disclosed, reg = validate_reply_content(reply, audit, valid, facts, previous, invite, role=role)
+                if plan is not None and not reason and not isinstance(reply, RenderedConsultantReply):
+                    validate_registration_reply(audit, plan, reg, registration['submitted'])
+            except RuleRejected as exc:
+                # Only the NPC's draft is checked here. Student actions and registration were verified above.
+                if not consultant_turn:
+                    raise
+                reason = reason or exc.rule.name
+            if plan is not None:
+                confirmed = requested_facts(valid)
+                if reason:
+                    permitted = {key: line for key, line in facts.items()
+                                 if key in CONSULTANT_FACTS and key in asked and (key in previous or key in confirmed)}
+                    progress('联系人正在重新组织回复')
+                    body, disclosed, repair_issue = await repair_consultant_reply(model, text, permitted, deadline)
+                    reg = None
+                    outcome = 'fallback' if repair_issue else 'repaired'
+                elif consultant_turn and (facts.keys() & CONSULTANT_FACTS.keys()) - previous - confirmed:
+                    reason = 'unused_unconfirmed_fact'
+                if outcome != 'original' or isinstance(reply, RenderedConsultantReply):
+                    body = acknowledge_registration(body, plan)
+                valid = [a for a in valid if a.kind not in REGISTRATION_ACTIONS or a in plan.this_turn]
         stage = 'database_save'
         store_turn(factory, sid, rid, attempt, role, text, body, valid, disclosed, reg, registered, legacy_scopes)
+        if consultant_turn:
+            log_consultant_outcome(outcome, reason, repair_issue)
         return True
     except Exception as exc:
         log_turn_failure(stage, exc)
@@ -223,6 +330,8 @@ async def run_turn(factory, model, sid, reservation, role, text, progress):
             fail_turn(factory, sid, rid, attempt)
         except Exception as cleanup_error:
             log_turn_failure('database_cleanup', cleanup_error)
+            raise
+        if isinstance(exc, (SQLAlchemyError, httpx.HTTPError, ModelUnavailable, TimeoutError, ModelJSONError)):
             raise
         return False
 
