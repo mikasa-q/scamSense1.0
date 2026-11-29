@@ -22,7 +22,9 @@ async function confirm(option:OptionId) {
   catch(e) {
     failure.value=(e as Error).message
     try {
-      const s=await getSession(props.record); emit('saved',s)
+      const s=await getSession(props.record)
+      if(s.mode==='story')return
+      emit('saved',s)
       const item=s.registration.items.find(i=>i.option_id===option)
       if(item && s.registration.submitted.includes(item.key)) failure.value=''
     } catch { /* Keep the original error and allow a safe repeat click. */ }

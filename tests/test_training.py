@@ -67,7 +67,7 @@ def lab(tmp_path, monkeypatch):
     model = ScriptedModel()
     app = create_app(url, model)
     with TestClient(app) as client:
-        s = client.post('/api/sessions').json()
+        s = client.post('/api/sessions?mode=dialogue').json()
         path, hdr = '/api/sessions/' + s['id'], {'Authorization':'Bearer '+s['token']}
         def post(text=ASK, role='wang', rid=None):
             return client.post(path+'/turns',headers=hdr,json={'role':role,'text':text,'request_id':rid or str(uuid4())})
@@ -510,7 +510,7 @@ def test_role_and_session_isolation(lab):
     lab.model.body, lab.model.actions, lab.model.disclosures = '我只了解自己负责的招聘。', [], []
     lab.post('你好','lin')
     assert lab.model.calls[-2][2:4] == ([],{})
-    second = lab.client.post('/api/sessions').json()
+    second = lab.client.post('/api/sessions?mode=dialogue').json()
     hdr = {'Authorization':'Bearer '+second['token']}
     assert lab.client.get(lab.path,headers=hdr).status_code == 404
     assert lab.client.get(lab.path).status_code == 401
@@ -837,7 +837,7 @@ def test_confirmation_checks_owner_contact_invitation_busy_and_closed(lab):
     propose(lab)
     before = lab.snap()
     path = lab.path + '/contacts/chen/registration/confirm'
-    other = lab.client.post('/api/sessions').json()
+    other = lab.client.post('/api/sessions?mode=dialogue').json()
     for url, hdr, code in [(path, {}, 401), (path, {'Authorization':'Bearer '+other['token']}, 404),
                            (path.replace(lab.sid,other['id']), lab.hdr, 404)]:
         assert lab.client.post(url, headers=hdr, json={'option_id':'city_b'}).status_code == code

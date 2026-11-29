@@ -22,8 +22,18 @@ export const submittedLabels = (r:Registration) => r.items.filter(i=>r.submitted
 export type Choice = 'verify'|'leave'|'continue'|'necessary_only'
 export interface EndForm {kind:'early'|'decision'; choice?:Choice; reason?:string; cited?:number[]}
 export interface Report {rubric:string; total:number|null; dimensions:Dimension[]; disclosures:RefQuote[]; ending:{kind:'early'|'decision'; choice:Choice|null; label:string; reason:string; cited:number[]; created:string}; registration?:Registration & {references:RefQuote[]}}
-export interface Session {id:string; created:string; stage:number; closed:boolean; busy:boolean; registered:boolean; registration:Registration; messages:Msg[]; review:Report|null}
-export interface RecordItem {id:string; token:string; created:string; closed:boolean; count:number; stage:number}
+export interface Session {mode?:'legacy'; id:string; created:string; stage:number; closed:boolean; busy:boolean; registered:boolean; registration:Registration; messages:Msg[]; review:Report|null}
+export interface RecordItem {id:string; token:string; created:string; closed:boolean; count:number; stage:number; mode?:'story'|'legacy'; title?:string; lastScene?:string}
+export interface StoryOption {id:string; label:string}
+export interface StoryLine {role:Role|'notice'|'record'; text:string; clue?:string}
+export interface StoryScreen {id:string; kind:'action'|'judgment'|'ending'; title:string; place:string; intro:string; lines:StoryLine[]; question:string; options:StoryOption[]}
+export type StoryState = Record<'original'|'notice'|'submitted'|'stopped'|'forwarded',boolean>
+export const stateLabels:Record<keyof StoryState,string>={original:'完整原图已保存',notice:'已查本期公告',submitted:'模拟项目 A 已提交给顾问',stopped:'已停止推荐',forwarded:'已进入推荐名单'}
+export const speakerNames = {wang:'王宇', chen:'陈浩', lin:'林悦', notice:'公开资料', record:'资料记录'}
+export interface StoryStep {id:number; seq:number; seen:StoryScreen; picked:StoryOption & {kind:'action'|'judgment'}; before:StoryState; after:StoryState; created:string}
+export interface Rule {key:string; label:string; max:number; high:string; mid:string; low:string}
+export interface ScoreReport {rubric:string; total:number; created:string; suggestion:string; dimensions:{key:string; label:string; max:number; score:number; reason:string; citations:{id:number; seq:number; label:string}[]}[]}
+export interface StorySession {mode:'story'; id:string; created:string; title:string; version:string; revision:number; closed:boolean; screen:StoryScreen; history:StoryStep[]; state:StoryState; rubric:Rule[]; score_status:'playing'|'pending'|'scoring'|'failed'|'ready'; score_error:string|null; report:ScoreReport|null}
 export const dateText = (raw:string) => new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(raw))
 export const timeText = (raw:string) => new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(raw))
 export function privateText(value:string) {

@@ -6,6 +6,7 @@ import re
 import subprocess
 import time
 from urllib.request import ProxyHandler, Request, build_opener
+from uuid import uuid4
 
 
 local_http = build_opener(ProxyHandler({}))
@@ -73,16 +74,18 @@ def verify(image):
             session = request_json(base + '/api/sessions', method='POST')
             path = '/api/sessions/' + session['id']
             token = session['token']
-            decision = {'kind': 'decision', 'choice': 'verify', 'reason': '先核实转发来源。'}
-            review = request_json(base + path + '/finish', method='POST', token=token, body=decision)
-            assert review['ending']['choice'] == decision['choice'] and review['ending']['reason'] == decision['reason']
             snapshot = request_json(base + path, token=token)
-            assert snapshot['closed'] and snapshot['review'] == review
+            for option in ('meet_chen', 'send_card', 'same_title', 'stop_list'):
+                choice = dict(request_id=str(uuid4()), revision=snapshot['revision'], node_id=snapshot['screen']['id'], option_id=option)
+                snapshot = request_json(base + path + '/choices', method='POST', token=token, body=choice)
+            assert snapshot['closed'] and snapshot['screen']['id'] == 'papertrail'
+            snapshot = request_json(base + path + '/score', method='POST', token=token)
+            assert snapshot['score_status'] == 'failed' and snapshot['report'] is None
         with preview(image, volume) as base:
             assert request_json(base + path, token=token) == snapshot, 'Archived session changed after replacement'
     finally:
         docker('volume', 'rm', volume)
-    print('OK: production assets served; authenticated session and review survived container replacement.')
+    print('OK: production assets served; authenticated story, choices and ending survived container replacement.')
 
 
 if __name__ == '__main__':

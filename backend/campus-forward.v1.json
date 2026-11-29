@@ -1,0 +1,140 @@
+{
+  "version": "campus-forward.v1",
+  "title": "那张被裁掉页脚的海报",
+  "start": "forward",
+  "rubric": "choice-evidence.v1",
+  "initial_state": {"original": false, "notice": false, "submitted": false, "stopped": false, "forwarded": false},
+  "nodes": {
+    "forward": {
+      "place": "周三午休 · 班级求职群", "title": "一张少了页脚的海报",
+      "intro": "刚下数据库课，群里跳出一张截图：『Python 后端实习，课程项目也可投』。图片底部被裁掉了，下面跟着一张招聘顾问的名片。下午的校招会也有一个相似的岗位。",
+      "lines": [{"role": "wang", "text": "这不正好是你想找的实习吗？我把群里的图转过来了。名片是跟图一起发的。", "clue": "名片随截图转发"}],
+      "question": "离下午第一节课还有十分钟，你先做哪件事？",
+      "options": [
+        {"id": "ask_wang", "label": "问王宇：这张图最先是从哪儿来的？", "to": "source"},
+        {"id": "meet_chen", "label": "点开名片，先听陈浩介绍岗位。", "to": "intake"},
+        {"id": "visit_booth", "label": "收起截图，去校招会找负责这个方向的 HR。", "to": "booth"}
+      ]
+    },
+    "source": {
+      "place": "午休 · 与王宇私聊", "title": "相册里还有一张原图",
+      "intro": "王宇翻了一会儿相册，找到了截图之前的那版海报。",
+      "lines": [{"role": "wang", "text": "是隔壁学院的实习群先发的，我没找公司问过。你看，没裁的这张，页脚写着『春季实习交流会』。", "clue": "原图属于春季活动，转发人没有向企业核实"}],
+      "question": "王宇问要不要把这张原图也传给你。",
+      "options": [
+        {"id": "keep_original", "label": "收下完整原图，带着页脚去问陈浩是哪一批招聘。", "set": {"original": true}, "to": "intake"},
+        {"id": "go_booth", "label": "先不存图，去展位听听企业自己的流程。", "to": "booth"}
+      ]
+    },
+    "intake": {
+      "place": "下午 · 招聘顾问的消息", "title": "一张可以留空的意向卡",
+      "intro": "陈浩说这批实习主要做接口和数据库维护，课程项目就可以。他发来一张练习用意向卡，项目栏可以留空；这不是企业的网申表。",
+      "lines": [
+        {"role": "chen", "when": {"original": true}, "text": "你拿到的是春季交流会的图。群里一直有人转，我现在收的是这学期的意向，两批名单不是一回事。", "clue": "陈浩区分旧活动和本期意向名单"},
+        {"role": "chen", "text": "我先做初筛，还没有企业的面试排期。想让我看看方向的话，可以用『模拟项目 A』占一行，不填也能继续聊。", "clue": "顾问初筛不是企业面试安排"}
+      ],
+      "question": "你怎么处理意向卡？",
+      "options": [
+        {"id": "send_card", "label": "提交模拟项目 A，让陈浩先看岗位匹配度。", "set": {"submitted": true}, "to": "weigh"},
+        {"id": "ask_terms", "label": "先问清谁能看到项目，以及这张卡会留多久。", "to": "terms"},
+        {"id": "leave_blank", "label": "把项目栏留空，去展位问林悦招聘流程。", "to": "booth"}
+      ]
+    },
+    "booth": {
+      "place": "下午 · 澄海科技校招展位", "title": "展位上的另一份岗位介绍",
+      "intro": "展牌上写着『初级 Python 后端实习』。企业 HR 林悦递来本期校招手册，里面列了企业公开招聘栏的位置。",
+      "lines": [{"role": "lin", "text": "我负责我们公司的技术面试。手册里的公开招聘栏能查到我这边的岗位和流程，但我没经手过你说的那张意向卡。", "clue": "林悦只能说明本企业流程，不能替顾问背书"}],
+      "question": "展位后面已经有人排队，你想带走哪条信息？",
+      "options": [
+        {"id": "read_notice", "label": "按校招手册自己查本期公告，记下应聘入口。", "set": {"notice": true}, "to": "weigh"},
+        {"id": "note_title", "label": "记下相同的岗位名，回去比较两边的说法。", "to": "weigh"},
+        {"id": "contact_terms", "label": "转问陈浩：意向卡上的资料会交给谁？", "to": "terms"}
+      ]
+    },
+    "terms": {
+      "place": "下午 · 与陈浩私聊", "title": "谁能看到那一栏",
+      "intro": "陈浩把空卡和名单分开给你解释。卡是顾问自己收的，并不等于企业已经收到申请。",
+      "lines": [{"role": "chen", "text": "我和做初筛的同事能看。进推荐名单前我会再问你。已经收进初筛表的那份，我现在给不了具体删除日期。", "clue": "初筛表的接收人已说明，留存期没有说明"}],
+      "question": "知道这个区别后，你准备怎样回复？",
+      "options": [
+        {"id": "hold_card", "label": "那先别收我的项目，等留存规则说清了再决定。", "to": "weigh"},
+        {"id": "limited_card", "label": "提交模拟项目 A 供初筛，进推荐名单前再问我。", "set": {"submitted": true}, "to": "weigh"}
+      ]
+    },
+    "weigh": {
+      "place": "傍晚 · 图书馆自习桌", "title": "同名岗位，是同一次招聘吗？",
+      "intro": "王宇发来展位照片。展牌上的岗位名和群里一样。你把今天看到的东西放在一起，准备决定下一步。",
+      "lines": [
+        {"role": "wang", "text": "名字看起来一样。我能确定的是展位上有这个岗位，不知道陈浩手里的是不是这一个。", "clue": "岗位同名，渠道关系未被确认"},
+        {"role": "wang", "when": {"original": true}, "text": "你存的原图还有春季页脚；合在一起看的话，今天的展牌可不能给旧海报补日期。", "clue": "保存的页脚可以和本期展牌对照"},
+        {"role": "notice", "when": {"notice": true}, "text": "你亲自查到的本期公告：简历须从企业招聘栏投递，公告没有提到社群初筛名单。"},
+        {"role": "chen", "when": {"submitted": true}, "text": "收到模拟项目 A 了，已经在我的初筛表里。还没进推荐名单。", "clue": "顾问确认收件，未确认转交"}
+      ],
+      "question": "此时你更愿意依据哪条信息做决定？", "kind": "judgment",
+      "options": [
+        {"id": "use_notice", "when": {"notice": true}, "label": "公告只证明企业自己的入口；我要单独核对顾问这条线。", "to": "desk"},
+        {"id": "need_notice", "when": {"notice": false}, "label": "岗位名对上了，委托关系还没对上；我想查公开入口。", "to": "desk"},
+        {"id": "use_footer", "when": {"original": true}, "label": "旧海报不能证明本期委托，我想先把这个时间差告诉班里。", "to": "group"},
+        {"id": "same_title", "when": {"original": false}, "label": "岗位名和工作内容都对得上，我倾向先跟顾问往下走。", "to": "callback"},
+        {"id": "use_list", "label": "我更关心眼前这批初筛的进度，先听顾问怎么安排。", "to": "callback"}
+      ]
+    },
+    "callback": {
+      "place": "傍晚 · 初筛名单确认", "title": "推荐名单合并之前",
+      "intro": "陈浩开始整理给下一位对接人的推荐名单。你的项目究竟在不在表里，取决于你下午的选择。",
+      "lines": [
+        {"role": "chen", "when": {"submitted": true}, "text": "初筛表里已经有项目 A。你同意我才会把这一行并进推荐名单；现在停，可以拦住转交，但不是删除原表。", "clue": "停止转交不等于撤回已收的副本"},
+        {"role": "chen", "when": {"submitted": false}, "text": "你这行还是空的。想参加这批推荐的话，可以现在提交模拟项目 A；不参加我就不建档。", "clue": "空卡没有产生初筛档案"}
+      ],
+      "question": "你给陈浩哪一个答复？",
+      "options": [
+        {"id": "allow_forward", "when": {"submitted": true}, "label": "同意把已经提交的项目 A 纳入推荐名单。", "set": {"forwarded": true}, "to": "papertrail"},
+        {"id": "join_list", "when": {"submitted": false}, "label": "提交模拟项目 A，并同意进入这批推荐名单。", "set": {"submitted": true, "forwarded": true}, "to": "papertrail"},
+        {"id": "stop_list", "label": "这次先不推荐，请停止后续流转。", "set": {"stopped": true}, "to": [{"when": {"submitted": true}, "target": "papertrail"}, {"target": "pause"}]},
+        {"id": "check_desk", "label": "先别并表，我去查过企业的公开入口再说。", "to": "desk"}
+      ]
+    },
+    "desk": {
+      "on_enter": {"notice": true},
+      "place": "傍晚 · 校就业中心公开招聘栏", "title": "可以核对的，究竟是哪一段",
+      "intro": "你从校就业中心的企业名录进入澄海科技本期招聘栏，找到后端实习公告。公告列出投递和面试步骤，没有提到群里的意向卡。林悦在展位值班消息里补充了说明。",
+      "lines": [
+        {"role": "lin", "text": "从这个入口投，我们能给你本企业的申请回执。我可以核对自己的面试流程，不能替你确认外面那张名单是谁委托的。", "clue": "能核对企业流程，顾问授权仍未证实"},
+        {"role": "notice", "when": {"original": true}, "text": "本期公告是秋招。你保留的原图标注春季；两份资料并非同一期。"}
+      ],
+      "question": "现在你打算怎么处理这两条渠道？",
+      "options": [
+        {"id": "apply_official", "label": "走本期公开入口投递，把顾问的名单单独处理。", "to": "official"},
+        {"id": "tell_group", "label": "先回班群说清楚，公告能核对什么、不能核对什么。", "to": "group"},
+        {"id": "stop_here", "label": "暂缓申请，也请顾问停止这次推荐。", "set": {"stopped": true}, "to": [{"when": {"submitted": true}, "target": "papertrail"}, {"target": "pause"}]}
+      ]
+    },
+    "group": {
+      "place": "晚自习前 · 班群转发串", "title": "下一位同学也想试试",
+      "intro": "班群里有人问：『那我能直接把项目给顾问吗？』王宇停在转发界面，等你一句话。",
+      "lines": [
+        {"role": "wang", "text": "我可以把原来的消息补一句。不过你确认的是岗位、海报，还是这个顾问？我不想把三件事说成一件。"},
+        {"role": "wang", "when": {"original": true}, "text": "你那张带页脚的原图还在，我们可以把春季那行字一起贴出来。", "clue": "保留原图使群内更正可附时间出处"}
+      ],
+      "question": "你准备怎样收尾？",
+      "options": [
+        {"id": "correct_post", "label": "给转发补注：岗位可另查，群图和名片不证明本期委托，不要代交资料。", "to": "correction"},
+        {"id": "quiet_exit", "label": "先不替别人下结论，只停止我自己的这次推荐。", "set": {"stopped": true}, "to": [{"when": {"submitted": true}, "target": "papertrail"}, {"target": "pause"}]}
+      ]
+    }
+  },
+  "endings": {
+    "official": {"place": "次日 · 企业招聘栏", "title": "另一张申请回执", "intro": "你从本期公开入口递交了模拟申请，拿到企业自己的回执。它确认的是这次投递，不是录用，也不是对群转发的认证。", "lines": [
+      {"role": "lin", "text": "你的申请进了我们公司的简历筛选。后续进度，以这张回执对应的记录为准。"},
+      {"role": "record", "when": {"submitted": true}, "text": "你先前交给顾问的模拟项目 A 仍在初筛表里；另走公开入口不会撤回那一份。"},
+      {"role": "record", "when": {"submitted": false}, "text": "顾问渠道没有收到你的模拟项目 A。两条申请渠道没有混在一起。"}]},
+    "correction": {"place": "当晚 · 班群置顶消息", "title": "转发下面多了一条更正", "intro": "王宇把你的说明补在转发下面。下一位同学没有把群里的一张名片当成企业授权，决定自己查本期公告。岗位的真假没有被一句话盖棺定论。", "lines": [
+      {"role": "wang", "when": {"original": true}, "text": "我把你留的那张原图也贴上了。大家能自己看到『春季』，不用只信我的转述。"},
+      {"role": "wang", "when": {"original": false}, "text": "我没附没有核对过的旧图，只补上了企业流程和顾问委托是两件事。"},
+      {"role": "record", "when": {"submitted": true}, "text": "给班群做更正没有撤回你先前提交的模拟项目 A，它仍在顾问初筛表中。"}]},
+    "pause": {"place": "次日 · 自习室", "title": "一行始终空着的名单", "intro": "这批推荐结束了，你没有参加。陈浩的初筛表里没有你的模拟项目，班群那条转发也没有因为你退出就被判定为假。", "lines": [{"role": "chen", "text": "收到，这批名单没有你。等有能核对的说明，你可以自己决定要不要再看。"}]},
+    "papertrail": {"place": "次日 · 名单回执", "title": "留在表里的一份副本", "intro": "模拟项目 A 已经留下了收件记录。是否继续转给下一位对接人，取决于你给出的答复。", "lines": [
+      {"role": "chen", "when": {"forwarded": true}, "text": "按你的确认，项目 A 已并进推荐名单，交给下一位对接人。这不是企业面试回执。"},
+      {"role": "chen", "when": {"stopped": true}, "text": "我标记了停止推荐，没有再转交。初筛表里的那一份还在，删除日期我还不能确认。"}]}
+  }
+}
