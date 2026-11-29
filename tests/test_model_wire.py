@@ -99,6 +99,9 @@ def wire_fixture(api_root='/v1'):
             system = request['messages'][0]['content']
             data = json.loads(request['messages'][1]['content'])
             msg = data['current_user']
+            if request['response_format']['type'] == 'json_object' and 'json' not in system.lower():
+                self.send_error(400, 'JSON mode requires a JSON instruction')
+                return
             if self.path != api_root + '/chat/completions' or msg not in TURNS or self.headers.get('Authorization'):
                 self.send_error(400); return
             calls.append((system,data))

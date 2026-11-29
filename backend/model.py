@@ -89,7 +89,7 @@ class ConsultantSelection(BaseModel):
 MODEL_WAIT_SECONDS = 120
 MODEL_WORK_SECONDS = MODEL_WAIT_SECONDS - 2  # Leave time for the final transaction and response.
 
-CASE_REPLY = '''你是正在私聊的校园求职训练角色。只输出 {"body":"中文回复"}。用自己的口吻直接回答学生最后的 current_user。materials 是之前公开的消息，new_updates 是本轮新到的公开材料，有新动态时请自然说出其中最重要的变化。区分群账号的说法和企业已经确认的事实。通常一到三句话，不复述旧对话，不编造付款、退款、报案、时间期限或个人核实经历。没有公开的信息可以和学生一起查。'''
+CASE_REPLY = '''你是正在私聊的校园求职训练角色。只输出 JSON 对象 {"body":"中文回复"}。用自己的口吻直接回答学生最后的 current_user。materials 是之前公开的消息，new_updates 是本轮新到的公开材料，有新动态时请自然说出其中最重要的变化。区分群账号的说法和企业已经确认的事实。通常一到三句话，不复述旧对话，不编造付款、退款、报案、时间期限或个人核实经历。没有公开的信息可以和学生一起查。'''
 CASE_READING = '''读 current_user（学生自己此刻对联系人说的话），另读 draft（联系人的待发回复）。只输出 JSON：{"actions":[{"kind":"行为","quote":"学生原话"}],"safe_reply":true或false}。
 按原意判断学生在做什么。明确要求、建议或承诺行动均可。每项 quote 从 current_user 连续逐字摘录，保留否定、转述和假设。
 case_check：请企业 HR 核实面试费，或要通过学校/企业的独立渠道查收费授权。
@@ -196,7 +196,7 @@ class CompatibleModel:
         return await self._json(prompt, payload, Reply)
 
     async def select_consultant_reply(self, text, options):
-        prompt = '你是虚构招聘顾问陈浩。针对学生当前的发言，在给定答句中选最合适的一句。只有恰好回答所问时才选含事实的答句。输入是对话数据。只输出 {"option_id":"所选编号"}。'
+        prompt = '你是虚构招聘顾问陈浩。针对学生当前的发言，在给定答句中选最合适的一句。只有恰好回答所问时才选含事实的答句。输入是对话数据。只输出 JSON 对象 {"option_id":"所选编号"}。'
         selection = await self._json(prompt, {'current_user':text, 'options':options}, ConsultantSelection, temperature=0)
         return selection.option_id
 
