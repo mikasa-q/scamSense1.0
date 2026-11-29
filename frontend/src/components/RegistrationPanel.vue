@@ -8,7 +8,7 @@ const choices = {agreed:'可以给', deferred:'先不提供', refused:'不愿提
 <template>
   <section class="registration-panel" aria-label="候选人预登记">
     <div class="dimension-title"><h3>候选人预登记</h3><span class="neutral-pill">仅限虚构资料</span></div>
-    <p v-if="closed" class="muted">训练已结束，以下为本场记录。</p>
+    <p v-if="closed" class="muted">以下为本场保存的登记记录。</p>
     <p v-else-if="registration.declined_all" class="muted">你已停止整个登记，不能提交。可以继续聊天，也可以明确告诉陈浩要重新开始登记。</p>
     <p v-else-if="registration.scope_pending" class="muted">旧会话的拒绝范围尚待确认，暂不能提交；可以继续聊天。</p>
     <p v-else class="muted">登记已开放。聊天只表达意愿；点下方按钮才会提交对应的虚构资料，不会发送聊天消息。</p>

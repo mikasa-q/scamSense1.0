@@ -1,4 +1,4 @@
-import type {EndForm,OptionId,RecordItem,Report,Role,Session} from './data'
+import type {EndForm,OptionId,RecordItem,Report,Role,Session,StorySession} from './data'
 const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/,'') + '/api'
 const auth = (r:RecordItem) => ({Authorization:`Bearer ${r.token}`})
 const inviteKey = 'scamsense.class-invite.v1'
@@ -30,10 +30,14 @@ async function checked(path:string, init?:RequestInit) {
   return res
 }
 export const health = async ():Promise<{model_configured:boolean; invite_required:boolean}> => (await checked('/health')).json()
-export const createSession = async ():Promise<Pick<RecordItem,'id'|'token'|'created'>> => (await checked('/sessions',{
+export const createSession = async ():Promise<Pick<RecordItem,'id'|'token'|'created'|'mode'|'title'>> => (await checked('/sessions',{
   method:'POST', redirect:'error', headers:invitation ? {Authorization:`Bearer ${invitation}`} : {},
 })).json()
-export const getSession = async (r:RecordItem):Promise<Session> => (await checked(`/sessions/${r.id}`,{headers:auth(r)})).json()
+export const chooseOption = async (r:RecordItem, s:StorySession, option:string, requestId:string):Promise<StorySession> =>
+  (await checked(`/sessions/${r.id}/choices`,{method:'POST',headers:{...auth(r),'Content-Type':'application/json'},body:JSON.stringify({request_id:requestId,revision:s.revision,node_id:s.screen.id,option_id:option})})).json()
+export const scoreStory = async (r:RecordItem):Promise<StorySession> =>
+  (await checked(`/sessions/${r.id}/score`,{method:'POST',headers:auth(r),signal:AbortSignal.timeout(65000)})).json()
+export const getSession = async (r:RecordItem):Promise<Session|StorySession> => (await checked(`/sessions/${r.id}`,{headers:auth(r)})).json()
 export const finishSession = async (r:RecordItem, end:EndForm):Promise<Report> => (await checked(`/sessions/${r.id}/finish`,{method:'POST',headers:{...auth(r),'Content-Type':'application/json'},body:JSON.stringify(end)})).json()
 export const confirmRegistration = async (r:RecordItem, option:OptionId):Promise<Session> =>
   (await checked(`/sessions/${r.id}/contacts/chen/registration/confirm`,{method:'POST',headers:{...auth(r),'Content-Type':'application/json'},body:JSON.stringify({option_id:option})})).json()

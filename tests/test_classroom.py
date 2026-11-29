@@ -16,6 +16,7 @@ from backend.db import ROOT, ClassroomSeat, Training, database_url
 from backend.main import create_app, serve
 from backend.model import CompatibleModel
 from test_training import ASK, ScriptedModel
+from test_story import Game, ProbeModel, ROUTES
 
 INVITE = 'test-only-classroom-key-with+slash/and=padding'
 
@@ -69,11 +70,41 @@ def test_class_invitation_only_opens_new_sessions(classroom, monkeypatch):
     assert not classroom.calls
 
 
-def test_global_budget_survives_restart_and_allows_replay_and_review(classroom, monkeypatch):
+def test_switch_to_public_opens_only_creation_and_keeps_existing_seats(classroom, monkeypatch):
+    with TestClient(create_app(model=classroom)) as initial:
+        first = new(initial).json()
+        old = training.create(initial.app.state.factory)
+    monkeypatch.setenv('SCAMSENSE_ACCESS_MODE', 'public')
+    with TestClient(create_app(model=classroom)) as public:
+        assert public.get('/api/health').json()['invite_required'] is False
+        created = public.post('/api/sessions')
+        assert created.status_code == 201
+        second = created.json()
+        assert first['id'] != second['id'] and first['token'] != second['token']
+        for s in (first, second):
+            path = '/api/sessions/' + s['id']
+            assert public.get(path, headers=auth(s['token'])).status_code == 200
+            assert public.get(path).status_code == 401
+            assert public.get(path, headers=auth(INVITE)).status_code == 404
+        path = '/api/sessions/' + first['id']
+        assert public.get(path, headers=auth(second['token'])).status_code == 404
+        assert public.post(path + '/finish', headers=auth(second['token']), json={'kind':'early'}).status_code == 404
+        assert send(public, old).status_code == 403
+        assert public.post('/api/sessions').status_code == new(public).status_code == 429
+    monkeypatch.setenv('SCAMSENSE_ACCESS_MODE', 'classroom')
+    with TestClient(create_app(model=classroom)) as closed_gate:
+        assert closed_gate.post('/api/sessions').status_code == 403
+        assert closed_gate.get('/api/sessions/'+second['id'], headers=auth(second['token'])).status_code == 200
+    assert not classroom.calls
+
+
+@pytest.mark.parametrize('mode', ['classroom', 'public'])
+def test_global_budget_survives_restart_and_allows_replay_and_review(classroom, monkeypatch, mode):
+    monkeypatch.setenv('SCAMSENSE_ACCESS_MODE', mode)
     monkeypatch.setenv('SCAMSENSE_MAX_TURNS', '1')
     rid = str(uuid4())
     with TestClient(create_app(model=classroom)) as client:
-        first, second = new(client).json(), new(client).json()
+        first, second = [training.create(client.app.state.factory, Classroom.from_env()) for _ in range(2)]
         assert send(client, first, text='').status_code == 422
         assert 'event: done' in send(client, first, rid).text
         assert '全班' in send(client, second).json()['detail']
@@ -89,9 +120,11 @@ def test_global_budget_survives_restart_and_allows_replay_and_review(classroom, 
     assert len(classroom.calls) == 3
 
 
-def test_failed_attempt_and_retry_each_consume_one_turn(classroom):
+@pytest.mark.parametrize('mode', ['classroom', 'public'])
+def test_failed_attempt_and_retry_each_consume_one_turn(classroom, monkeypatch, mode):
+    monkeypatch.setenv('SCAMSENSE_ACCESS_MODE', mode)
     with TestClient(create_app(model=classroom)) as client:
-        first, rid = new(client).json(), str(uuid4())
+        first, rid = training.create(client.app.state.factory, Classroom.from_env()), str(uuid4())
         classroom.break_at = 'analysis'
         assert 'event: error' in send(client, first, rid).text
         classroom.break_at = None
@@ -103,20 +136,25 @@ def test_failed_attempt_and_retry_each_consume_one_turn(classroom):
 
 def test_concurrent_sessions_cannot_overbook_the_last_seat_or_turn(classroom, monkeypatch):
     monkeypatch.setenv('SCAMSENSE_MAX_TURNS', '1')
-    with TestClient(create_app(model=classroom)) as client, ThreadPoolExecutor(max_workers=3) as pool:
+    model = ProbeModel()
+    with TestClient(create_app(model=model)) as client, ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(lambda _: new(client), range(3)))
         assert sorted(r.status_code for r in results) == [201,201,429]
-        sessions = [r.json() for r in results if r.is_success]
-        turns = list(pool.map(lambda s: send(client, s), sessions))
-        assert sorted(r.status_code for r in turns) == [200,429] and len(classroom.calls) == 3
+        games = [Game(client, r.json()) for r in results if r.is_success]
+        for game in games:
+            assert game.walk(ROUTES['pause'])['closed']
+        reports = list(pool.map(lambda g: g.score(), games))
+        assert sorted(r['score_status'] for r in reports) == ['failed', 'ready'] and len(model.calls) == 1
+        assert '全班' in next(r['score_error'] for r in reports if r['score_status'] == 'failed')
+        assert all(g.get()['screen']['id'] == 'pause' for g in games)
 
 
 def test_busy_limit_releases_a_slot_without_consuming_a_rejected_attempt(classroom, monkeypatch):
     monkeypatch.setenv('SCAMSENSE_MAX_TURNS', '8')
     monkeypatch.setenv('SCAMSENSE_MAX_SESSIONS', '4')
     with TestClient(create_app(model=classroom)) as client:
-        sids = [new(client).json()['id'] for _ in range(4)]
         factory, gate = client.app.state.factory, Classroom.from_env()
+        sids = [training.create(factory, gate)['id'] for _ in range(4)]
         def reserve(sid):
             return training.reserve(factory, sid, str(uuid4()), 'wang', ASK, True, gate)
         holds = [reserve(sid) for sid in sids[:3]]
@@ -180,33 +218,46 @@ def test_railway_db_must_already_exist_on_the_named_volume(tmp_path, monkeypatch
         assert not path.exists()
 
 
-def test_railway_serves_existing_database_on_platform_port(tmp_path, monkeypatch):
+@pytest.mark.parametrize('mode', ['classroom', 'public'])
+def test_railway_serves_existing_database_on_platform_port(tmp_path, monkeypatch, mode):
     url = 'sqlite:///' + (tmp_path / 'original.sqlite3').as_posix()
     monkeypatch.setenv('SCAMSENSE_DATABASE_URL', url)
     command.upgrade(Config(str(ROOT / 'alembic.ini')), '0004_explicit_confirmation')
     with TestClient(create_app(model=ScriptedModel())) as original:
-        old = original.post('/api/sessions').json()
+        factory = original.app.state.factory
+        old = training.create(factory)
         route = '/api/sessions/' + old['id']
         headers = auth(old['token'])
-        original.post(route + '/finish', headers=headers, json={'kind':'early'}).raise_for_status()
-        snapshot = original.get(route, headers=headers).json()
+        training.finish(factory, old['id'], 'early', None, '', [])
+        snapshot = training.snapshot(factory, old['id'])
     monkeypatch.setenv('RAILWAY_PROJECT_ID', 'test-project')
     monkeypatch.setenv('RAILWAY_VOLUME_MOUNT_PATH', str(tmp_path))
-    monkeypatch.setenv('SCAMSENSE_CLASS_INVITE', INVITE)
+    if mode == 'classroom':
+        monkeypatch.setenv('SCAMSENSE_CLASS_INVITE', INVITE)
     monkeypatch.setenv('OPENAI_BASE_URL', 'https://api.deepseek.com')
     monkeypatch.setenv('SCAMSENSE_DEEPSEEK_API_KEY', 'test-only-not-a-real-key')
     monkeypatch.setenv('SCAMSENSE_TRIAL_IPS', '192.0.2.1')
-    monkeypatch.setenv('SCAMSENSE_ACCESS_MODE', 'classroom')
+    monkeypatch.setenv('SCAMSENSE_ACCESS_MODE', mode)
     monkeypatch.setenv('PORT', '8497')
     def check(app, *, host, port, workers, access_log):
         assert (host, port, workers, access_log) == ('0.0.0.0', 8497, 1, False)
         with TestClient(app) as public:
-            assert public.get('/api/health').json()['invite_required'] is True
-            assert public.post('/api/sessions').status_code == 403
+            assert public.get('/api/health').json()['invite_required'] is (mode == 'classroom')
+            assert public.post('/api/sessions').status_code == (403 if mode == 'classroom' else 201)
             assert public.get(route, headers=headers).json() == snapshot
             assert new(public).status_code == 201
     monkeypatch.setattr('uvicorn.run', check)
     serve()
+    from contextlib import closing
+    import sqlite3
+    backup, = tmp_path.glob('pre-*.sqlite3')
+    with closing(sqlite3.connect(backup.as_uri() + '?mode=ro', uri=True)) as saved:
+        assert saved.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
+        assert saved.execute('SELECT version_num FROM alembic_version').fetchone() == ('0004_explicit_confirmation',)
+        assert saved.execute('SELECT count(*) FROM reviews').fetchone() == (1,)
+    monkeypatch.setattr('uvicorn.run', lambda *a, **kw: None)
+    serve()
+    assert list(tmp_path.glob('pre-*.sqlite3')) == [backup]
 
 
 def test_railway_credential_is_isolated_from_legacy_provider_settings(monkeypatch):

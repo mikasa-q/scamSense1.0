@@ -3,6 +3,7 @@
 !alembic.ini
 !backend/*.py
 !backend/role_cards.json
+!backend/campus-forward.v1.json
 !migrations/env.py
 !migrations/versions/*.py
 !frontend/package.json

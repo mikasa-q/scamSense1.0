@@ -110,6 +110,10 @@ class CompatibleModel:
                     reason = 'schema_' + field if field in schema.model_fields else 'schema_mismatch'
                 raise ModelJSONError(type(exc).__name__, result.status_code, reason) from None
 
+    async def score_story(self, payload):
+        from .story_grading import Assessment, PROMPT
+        return await self._json(PROMPT, payload, Assessment, temperature=0)
+
     async def analyze(self, role, history, text, registration=None):
         context = {'contact': ROLES[role]['name'], 'private_history':history, 'current_user':text}
         if role == 'wang':

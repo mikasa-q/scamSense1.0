@@ -13,7 +13,7 @@ from .review import RUBRIC, make_review, message_dict, saved_review
 def digest(value):
     return hashlib.sha256(value.encode('utf-8')).hexdigest()
 
-def create(factory, classroom=None):
+def create(factory, classroom=None, *, case_version=None):
     token = secrets.token_urlsafe(32)
     with writer(factory) as db:
         s = Training(token_hash=digest(token))
@@ -22,7 +22,12 @@ def create(factory, classroom=None):
         if classroom is not None:
             classroom.add_seat(db, s.id)
         db.add(StoryEvent(sid=s.id, kind='created', stage=0))
-        return dict(id=s.id, token=token, created=s.created)
+        result = dict(id=s.id, token=token, created=s.created)
+        if case_version is not None:
+            from . import story
+            story.start(db, s.id, case_version)
+            result.update(mode='story', title=story.case(case_version)['title'])
+        return result
 
 def require_owner(db, sid, token):
     s = db.get(Training, sid)

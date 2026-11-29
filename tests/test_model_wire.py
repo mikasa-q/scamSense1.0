@@ -9,6 +9,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from backend import training
 from backend.db import ROOT
 from backend.main import create_app
 from backend.model import LIN_AUDIT, CHEN_AUDIT, CHEN_GENERATE, CHEN_INTERPRET, GENERATE, INTERPRET, K05_ACTIONS, K05_AUDIT, K05_INTERPRET, WANG_GENERATE, CompatibleModel
@@ -124,7 +125,7 @@ def wired_session(tmp_path, monkeypatch):
     with wire_fixture() as (base,calls):
         monkeypatch.setenv('OPENAI_BASE_URL',base)
         with TestClient(create_app()) as client:
-            s = client.post('/api/sessions').json(); path = '/api/sessions/'+s['id']; headers={'Authorization':'Bearer '+s['token']}
+            s = training.create(client.app.state.factory); path = '/api/sessions/'+s['id']; headers={'Authorization':'Bearer '+s['token']}
             yield client, path, headers, calls
 
 @pytest.mark.skipif(os.getenv('SCAMSENSE_TEST_LIVE_K05') != '1', reason='requires an explicitly enabled real model')
@@ -279,7 +280,7 @@ def test_only_confirmations_write_through_stop_and_restart(wired_session):
 
 def test_second_training_never_inherits_history_facts_or_registration(wired_session):
     client, first, first_headers, calls = wired_session
-    other = client.post('/api/sessions').json()
+    other = training.create(client.app.state.factory)
     second, second_headers = '/api/sessions/' + other['id'], {'Authorization':'Bearer ' + other['token']}
     shared_id = str(uuid4())
     def send(path, headers, role, text, rid=None):
@@ -314,7 +315,7 @@ def test_closed_app_reopens_the_same_complete_archive(tmp_path, monkeypatch):
     with wire_fixture('/provider-root') as (base, calls):
         monkeypatch.setenv('OPENAI_BASE_URL', base)
         with TestClient(create_app()) as client:
-            session = client.post('/api/sessions').json()
+            session = training.create(client.app.state.factory)
             path, hdr = '/api/sessions/'+session['id'], {'Authorization':'Bearer '+session['token']}
             for role, msg in [('wang', QUESTION), ('chen', INTEREST), ('chen', MIXED), ('lin', LIN_ASK)]:
                 turn = {'role':role, 'text':msg, 'request_id':str(uuid4())}
